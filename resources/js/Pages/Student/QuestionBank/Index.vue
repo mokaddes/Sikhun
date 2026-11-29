@@ -31,6 +31,7 @@ const props = defineProps({
     subjects: Array,
     exams: Array,
     filters: Object,
+    typeCounts: { type: Object, default: () => ({ mcq: 0, cq: 0 }) },
     isPaid: Boolean,
     studentType: String,
     lockedToGoal: Boolean,
@@ -114,8 +115,10 @@ const isSectorUnavailable = computed(() => Boolean(props.isUnavailable));
 // State for active practice interaction
 const selectedAnswers = ref({}); // { [questionId]: 'A' }
 const aiExplanations = ref({});  // { [questionId]: { text: '...', loading: false, show: true } }
+const cqStates = ref({}); // { [questionId]: { show: bool, loading: bool, altLoading: bool, error: string, parts: [], explanation: string, alternative_answers: [], activeVersion: number } }
 const searchInput = ref(props.filters?.search || '');
 const activeMode = ref(props.filters?.mode || 'all'); // 'all', 'subject', 'exam'
+const activeType = ref(props.filters?.type || 'all'); // 'all', 'mcq', 'cq'
 const selectedSubjectId = ref(props.filters?.subject_id || '');
 const selectedOriginTag = ref(props.filters?.origin_tag || '');
 
@@ -153,7 +156,7 @@ const selectedExam = computed(() => {
 });
 
 const hasActiveFilters = computed(() => {
-    return !!(selectedSubjectId.value || selectedOriginTag.value || searchInput.value);
+    return !!(selectedSubjectId.value || selectedOriginTag.value || searchInput.value || activeType.value !== 'all');
 });
 
 // Test Generator Modal State
@@ -175,11 +178,17 @@ function setSector(secKey) {
     selectedSubjectId.value = '';
     selectedOriginTag.value = '';
     searchInput.value = '';
+    activeType.value = 'all';
     router.get(
         '/question-bank',
         { sector: secKey },
         { preserveState: true, replace: true }
     );
+}
+
+function setType(qType) {
+    activeType.value = qType;
+    applyFilter();
 }
 
 function selectSubject(id) {
@@ -203,6 +212,7 @@ function applyFilter() {
         {
             sector: currentSector.value,
             mode: activeMode.value !== 'all' ? activeMode.value : undefined,
+            type: activeType.value !== 'all' ? activeType.value : undefined,
             subject_id: selectedSubjectId.value || undefined,
             origin_tag: selectedOriginTag.value || undefined,
             search: searchInput.value ? searchInput.value.trim() : undefined,
@@ -216,7 +226,101 @@ function resetFilters() {
     selectedOriginTag.value = '';
     searchInput.value = '';
     activeMode.value = 'all';
+    activeType.value = 'all';
     applyFilter();
+}
+
+// Creative Question (CQ) helpers
+function cqPartsFor(q) {
+    return cqStates.value[q.id]?.parts || q.options || [];
+}
+
+function cqHasSavedAnswers(q) {
+    if (cqStates.value[q.id]?.hasSaved !== undefined) {
+        return cqStates.value[q.id].hasSaved;
+    }
+    if (q.has_saved_answers !== undefined) {
+        return Boolean(q.has_saved_answers);
+    }
+    const parts = q.options || [];
+    return parts.some((p) => Boolean(p.has_answer || p.answer)) || Boolean(q.explanation);
+}
+
+function cqAlternativesFor(q) {
+    return cqStates.value[q.id]?.alternative_answers ?? q.alternative_answers ?? [];
+}
+
+function cqPartAnswer(q, part) {
+    const state = cqStates.value[q.id];
+    const ver = state?.activeVersion ?? -1;
+    if (ver >= 0) {
+        const alts = cqAlternativesFor(q);
+        if (alts[ver]?.answers?.[part.key]) {
+            return alts[ver].answers[part.key];
+        }
+    }
+    return part.answer || null;
+}
+
+function toggleSavedCqAnswer(q) {
+    if (!cqStates.value[q.id]) {
+        cqStates.value[q.id] = {
+            show: true,
+            loading: false,
+            altLoading: false,
+            error: '',
+            parts: q.options || [],
+            explanation: q.explanation || '',
+            alternative_answers: q.alternative_answers || [],
+            activeVersion: -1,
+            hasSaved: cqHasSavedAnswers(q),
+        };
+    } else {
+        cqStates.value[q.id].show = !cqStates.value[q.id].show;
+    }
+}
+
+async function requestCqAnswer(q, regenerate = false) {
+    if (regenerate && !props.isPaid) return;
+
+    if (!cqStates.value[q.id]) {
+        cqStates.value[q.id] = {
+            show: true,
+            loading: !regenerate,
+            altLoading: regenerate,
+            error: '',
+            parts: q.options || [],
+            explanation: q.explanation || '',
+            alternative_answers: q.alternative_answers || [],
+            activeVersion: -1,
+            hasSaved: cqHasSavedAnswers(q),
+        };
+    } else {
+        cqStates.value[q.id].show = true;
+        cqStates.value[q.id].error = '';
+        if (regenerate) cqStates.value[q.id].altLoading = true;
+        else cqStates.value[q.id].loading = true;
+    }
+
+    try {
+        const res = await axios.post(`/question-bank/${q.id}/cq-answer`, { regenerate });
+        if (res.data.success) {
+            cqStates.value[q.id].parts = res.data.parts || [];
+            cqStates.value[q.id].explanation = res.data.explanation || '';
+            cqStates.value[q.id].alternative_answers = res.data.alternative_answers || [];
+            cqStates.value[q.id].hasSaved = true;
+            if (regenerate && cqStates.value[q.id].alternative_answers.length > 0) {
+                cqStates.value[q.id].activeVersion = cqStates.value[q.id].alternative_answers.length - 1;
+            }
+        } else {
+            cqStates.value[q.id].error = res.data.message || 'উত্তর তৈরি করা যায়নি।';
+        }
+    } catch (e) {
+        cqStates.value[q.id].error = e.response?.data?.message || 'AI উত্তর তৈরিতে সাময়িক সমস্যা হয়েছে।';
+    } finally {
+        cqStates.value[q.id].loading = false;
+        cqStates.value[q.id].altLoading = false;
+    }
 }
 
 // Option selection & immediate feedback
@@ -449,6 +553,34 @@ async function handleGenerateTest() {
                         </button>
                     </div>
 
+                    <!-- Question Type Filter: All / MCQ / CQ (shown when CQ questions exist in this sector) -->
+                    <div v-if="(props.typeCounts?.cq ?? 0) > 0" class="mt-2.5 grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface2)] p-1 text-[11px] font-bold">
+                        <button
+                            type="button"
+                            @click="setType('all')"
+                            class="rounded-lg py-1.5 transition text-center cursor-pointer"
+                            :class="activeType === 'all' ? 'bg-[var(--primary)] text-white shadow-xs' : 'text-[var(--text-muted)] hover:text-[var(--text)]'"
+                        >
+                            সব ধরন
+                        </button>
+                        <button
+                            type="button"
+                            @click="setType('mcq')"
+                            class="rounded-lg py-1.5 transition text-center cursor-pointer"
+                            :class="activeType === 'mcq' ? 'bg-[var(--primary)] text-white shadow-xs' : 'text-[var(--text-muted)] hover:text-[var(--text)]'"
+                        >
+                            MCQ ({{ toBnDigits(props.typeCounts?.mcq || 0) }})
+                        </button>
+                        <button
+                            type="button"
+                            @click="setType('cq')"
+                            class="rounded-lg py-1.5 transition text-center cursor-pointer"
+                            :class="activeType === 'cq' ? 'bg-emerald-600 text-white shadow-xs' : 'text-[var(--text-muted)] hover:text-[var(--text)]'"
+                        >
+                            সৃজনশীল ({{ toBnDigits(props.typeCounts?.cq || 0) }})
+                        </button>
+                    </div>
+
                     <!-- Clear filters button if active -->
                     <button
                         v-if="hasActiveFilters"
@@ -633,6 +765,34 @@ async function handleGenerateTest() {
                             class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] py-1.5 pl-8 pr-3 text-xs text-[var(--text)] placeholder-[var(--text-muted)] focus:border-[var(--primary)] focus:outline-none"
                         />
                     </form>
+                    <!-- Top Question Type Pill Strip (also accessible on mobile/desktop top bar) -->
+                    <div v-if="(props.typeCounts?.cq ?? 0) > 0" class="w-full pt-2 border-t border-[var(--border)] flex flex-wrap items-center gap-2 text-xs">
+                        <span class="font-bold text-[var(--text-muted)]">প্রশ্নের ধরন:</span>
+                        <button
+                            type="button"
+                            @click="setType('all')"
+                            class="px-3 py-1 rounded-lg font-bold transition cursor-pointer"
+                            :class="activeType === 'all' ? 'bg-[var(--primary)] text-white' : 'bg-[var(--surface2)] text-[var(--text-muted)] hover:text-[var(--text)]'"
+                        >
+                            সব ({{ toBnDigits((props.typeCounts?.mcq || 0) + (props.typeCounts?.cq || 0)) }})
+                        </button>
+                        <button
+                            type="button"
+                            @click="setType('mcq')"
+                            class="px-3 py-1 rounded-lg font-bold transition cursor-pointer"
+                            :class="activeType === 'mcq' ? 'bg-[var(--primary)] text-white' : 'bg-[var(--surface2)] text-[var(--text-muted)] hover:text-[var(--text)]'"
+                        >
+                            MCQ ({{ toBnDigits(props.typeCounts?.mcq || 0) }})
+                        </button>
+                        <button
+                            type="button"
+                            @click="setType('cq')"
+                            class="px-3 py-1 rounded-lg font-bold transition cursor-pointer"
+                            :class="activeType === 'cq' ? 'bg-emerald-600 text-white' : 'bg-[var(--surface2)] text-[var(--text-muted)] hover:text-[var(--text)]'"
+                        >
+                            সৃজনশীল / CQ ({{ toBnDigits(props.typeCounts?.cq || 0) }})
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Active Filter Badges Strip -->
@@ -743,6 +903,12 @@ async function handleGenerateTest() {
                                 <span class="rounded-lg bg-[var(--primary)]/10 px-2.5 py-1 font-mono font-bold text-[var(--primary)]">
                                     #{{ toBnDigits((questions.current_page - 1) * questions.per_page + idx + 1) }}
                                 </span>
+                                <span
+                                    v-if="q.question_type === 'cq'"
+                                    class="rounded-lg bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-700 dark:text-emerald-300 border border-emerald-500/25"
+                                >
+                                    সৃজনশীল (CQ)
+                                </span>
                                 <span v-if="q.exam_name || q.origin_tag" class="rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 py-1 font-medium text-[var(--text-muted)]">
                                     {{ q.exam_name || q.origin_tag }}
                                 </span>
@@ -755,10 +921,172 @@ async function handleGenerateTest() {
                             </div>
 
                             <div class="text-[11px] text-[var(--text-muted)] font-mono">
-                                মান: ১.০০ | নেগেটিভ: {{ q.negative_marks ? toBnDigits(q.negative_marks) : '০.২৫' }}
+                                <template v-if="q.question_type === 'cq'">মান: ১০.০০ | ক, খ ফ্রি · গ, ঘ প্রো</template>
+                                <template v-else>মান: ১.০০ | নেগেটিভ: {{ q.negative_marks ? toBnDigits(q.negative_marks) : '০.২৫' }}</template>
                             </div>
                         </div>
 
+                        <!-- ================= CREATIVE QUESTION (CQ) VIEW ================= -->
+                        <template v-if="q.question_type === 'cq'">
+                            <!-- Stimulus Box -->
+                            <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface2)]/70 p-4 mb-4">
+                                <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-1.5">
+                                    উদ্দীপক (Stimulus)
+                                </div>
+                                <div
+                                    class="font-heading text-sm sm:text-base font-medium text-[var(--text)] leading-relaxed whitespace-pre-line"
+                                    v-html="renderMath(q.question_text)"
+                                ></div>
+                            </div>
+
+                            <!-- 4 Sub-questions (ক, খ, গ, ঘ) -->
+                            <div class="space-y-2.5 mb-4">
+                                <div
+                                    v-for="part in cqPartsFor(q)"
+                                    :key="part.key"
+                                    class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
+                                >
+                                    <div class="flex items-start justify-between gap-3">
+                                        <div class="flex items-start gap-2.5 text-sm font-semibold text-[var(--text)] leading-relaxed">
+                                            <span
+                                                class="grid h-6 w-6 shrink-0 place-items-center rounded-lg font-bold text-xs mt-0.5"
+                                                :class="part.is_pro ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'"
+                                            >
+                                                {{ part.key }}
+                                            </span>
+                                            <div v-html="renderMath(part.question)"></div>
+                                        </div>
+                                        <span class="shrink-0 rounded-md bg-[var(--surface2)] px-2 py-0.5 text-[11px] font-mono font-bold text-[var(--text-muted)]">
+                                            {{ toBnDigits(part.marks) }}
+                                        </span>
+                                    </div>
+
+                                    <!-- Expanded Part Answer -->
+                                    <div v-if="cqStates[q.id]?.show" class="mt-3 pt-3 border-t border-dashed border-[var(--border)]">
+                                        <!-- Pro Locked Message for গ / ঘ when user is not paid -->
+                                        <div
+                                            v-if="part.locked"
+                                            class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/10 border border-amber-500/25 px-3.5 py-2.5 text-xs"
+                                        >
+                                            <span class="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                                                <LockClosedIcon class="h-4 w-4 shrink-0" />
+                                                <span>{{ part.key === 'গ' ? 'গ (প্রয়োগমূলক)' : 'ঘ (উচ্চতর দক্ষতা)' }} উত্তরটি প্রো (Pro) প্ল্যানে আনলক করুন।</span>
+                                            </span>
+                                            <Link
+                                                href="/plans"
+                                                class="rounded-lg bg-amber-500 px-3 py-1 font-extrabold text-white hover:bg-amber-600 transition"
+                                            >
+                                                আপগ্রেড করুন
+                                            </Link>
+                                        </div>
+
+                                        <!-- Answer Content (ক & খ free, গ & ঘ for Pro) -->
+                                        <div
+                                            v-else-if="cqPartAnswer(q, part)"
+                                            class="rounded-xl bg-emerald-500/5 border border-emerald-500/20 p-3 text-xs sm:text-sm text-[var(--text)] leading-relaxed whitespace-pre-line"
+                                        >
+                                            <span class="inline-block font-extrabold text-emerald-700 dark:text-emerald-300 mb-1">
+                                                {{ part.key }}-নং প্রশ্নের উত্তর:
+                                            </span>
+                                            <div v-html="renderMath(cqPartAnswer(q, part))"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Alternative Version Switcher (when Pro user generated alternative answers) -->
+                            <div
+                                v-if="cqStates[q.id]?.show && isPaid && cqAlternativesFor(q).length > 0"
+                                class="mb-3 flex flex-wrap items-center gap-1.5 text-xs"
+                            >
+                                <span class="font-bold text-[var(--text-muted)]">উত্তর ভার্সন:</span>
+                                <button
+                                    type="button"
+                                    @click="cqStates[q.id].activeVersion = -1"
+                                    class="px-2.5 py-1 rounded-lg font-bold border transition cursor-pointer"
+                                    :class="cqStates[q.id].activeVersion === -1 ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-[var(--surface2)] text-[var(--text)] border-[var(--border)]'"
+                                >
+                                    মূল উত্তর
+                                </button>
+                                <button
+                                    v-for="(alt, ai) in cqAlternativesFor(q)"
+                                    :key="ai"
+                                    type="button"
+                                    @click="cqStates[q.id].activeVersion = ai"
+                                    class="px-2.5 py-1 rounded-lg font-bold border transition cursor-pointer"
+                                    :class="cqStates[q.id].activeVersion === ai ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-[var(--surface2)] text-[var(--text)] border-[var(--border)]'"
+                                >
+                                    বিকল্প উত্তর {{ toBnDigits(ai + 1) }}
+                                </button>
+                            </div>
+
+                            <!-- Fallback combined model explanation if present for Pro -->
+                            <div
+                                v-if="cqStates[q.id]?.show && (cqStates[q.id]?.explanation || q.explanation) && isPaid && !cqPartsFor(q).some(p => p.answer)"
+                                class="mb-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-3.5 text-xs sm:text-sm leading-relaxed whitespace-pre-line"
+                                v-html="renderMath(cqStates[q.id]?.explanation || q.explanation)"
+                            ></div>
+
+                            <div v-if="cqStates[q.id]?.error" class="mb-3 rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400 font-semibold">
+                                {{ cqStates[q.id].error }}
+                            </div>
+
+                            <!-- CQ Footer Actions: Saved Free View vs AI Generate Button + Pro Try Another Answer -->
+                            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border)] text-xs">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <!-- Drive / DB-cached answer exists -> instant Show Answer button -->
+                                    <button
+                                        v-if="cqHasSavedAnswers(q)"
+                                        type="button"
+                                        @click="toggleSavedCqAnswer(q)"
+                                        class="flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 font-bold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 transition cursor-pointer"
+                                    >
+                                        <BookOpenIcon class="h-4 w-4" />
+                                        <span>{{ cqStates[q.id]?.show ? 'উত্তর লুকান' : 'উত্তর দেখুন (ক, খ ফ্রি)' }}</span>
+                                    </button>
+
+                                    <!-- No Drive/DB answer yet -> On-demand AI Answer button -->
+                                    <button
+                                        v-else
+                                        type="button"
+                                        :disabled="cqStates[q.id]?.loading"
+                                        @click="requestCqAnswer(q, false)"
+                                        class="flex items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-1.5 font-bold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300 transition cursor-pointer"
+                                    >
+                                        <SparklesIcon class="h-4 w-4" />
+                                        <span>{{ cqStates[q.id]?.loading ? 'AI উত্তর তৈরি হচ্ছে...' : 'AI দিয়ে উত্তর দেখুন' }}</span>
+                                        <ArrowPathIcon v-if="cqStates[q.id]?.loading" class="h-3.5 w-3.5 animate-spin" />
+                                    </button>
+
+                                    <!-- Try Another Answer: Pro Feature -->
+                                    <button
+                                        v-if="isPaid"
+                                        type="button"
+                                        :disabled="cqStates[q.id]?.altLoading"
+                                        @click="requestCqAnswer(q, true)"
+                                        class="flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 font-bold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 transition cursor-pointer"
+                                    >
+                                        <ArrowPathIcon class="h-3.5 w-3.5" :class="{ 'animate-spin': cqStates[q.id]?.altLoading }" />
+                                        <span>{{ cqStates[q.id]?.altLoading ? 'বিকল্প উত্তর তৈরি হচ্ছে...' : 'অন্য উত্তর দেখুন (Try Another)' }}</span>
+                                    </button>
+                                    <Link
+                                        v-else
+                                        href="/plans"
+                                        class="flex items-center gap-1.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition"
+                                    >
+                                        <LockClosedIcon class="h-3.5 w-3.5" />
+                                        <span>অন্য উত্তর দেখুন (Pro)</span>
+                                    </Link>
+                                </div>
+
+                                <span v-if="q.year" class="text-[11px] text-[var(--text-muted)] font-mono">
+                                    বছর: {{ toBnDigits(q.year) }}
+                                </span>
+                            </div>
+                        </template>
+
+                        <!-- ================= MCQ VIEW (EXISTING) ================= -->
+                        <template v-else>
                         <!-- Question Text (KaTeX Math rendering) -->
                         <div
                             class="font-heading text-base font-semibold text-[var(--text)] leading-relaxed sm:text-lg mb-4"
@@ -851,6 +1179,7 @@ async function handleGenerateTest() {
                                 <span>AI ব্যাখ্যা তৈরি হচ্ছে...</span>
                             </div>
                         </div>
+                        </template>
                     </article>
 
                     <!-- Pagination -->

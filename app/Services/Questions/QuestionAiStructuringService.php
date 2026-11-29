@@ -210,6 +210,100 @@ PROMPT;
     }
 
     /**
+     * Generate structured NCTB board-standard answers (ক, খ, গ, ঘ) for a Creative Question (CQ).
+     *
+     * @return array<string, string>
+     */
+    public function generateCqAnswer(
+        QuestionBank $question,
+        ?string $subjectName = null,
+        bool $alternative = false,
+        array $previousAnswers = []
+    ): array {
+        $parts = is_array($question->options) ? $question->options : [];
+        $partsText = '';
+        foreach ($parts as $p) {
+            $k = $p['key'] ?? '';
+            $m = $p['marks'] ?? '';
+            $qStr = $p['question'] ?? '';
+            if ($k && $qStr) {
+                $partsText .= "{$k}) [{$m} নম্বর] {$qStr}\n";
+            }
+        }
+
+        $subLabel = $subjectName ?: 'সাধারণ';
+        $segmentLabel = strtoupper($question->segment ?? 'HSC');
+        $altInstruction = $alternative
+            ? "CRITICAL: Provide an ALTERNATIVE solving approach/perspective, fresh examples, or clearer step-by-step phrasing distinct from the previous answer. Do NOT repeat the exact same wording."
+            : '';
+
+        $prevBlock = '';
+        if ($alternative && ! empty($previousAnswers)) {
+            $prevJson = json_encode($previousAnswers, JSON_UNESCAPED_UNICODE);
+            $prevBlock = "\nPrevious answer (write a meaningfully different/better alternative approach):\n{$prevJson}\n";
+        }
+
+        $prompt = <<<PROMPT
+You are a top Bangladeshi {$segmentLabel} board examiner and subject specialist for "{$subLabel}".
+Write crisp, exam-scoring, NCTB Board-standard Bengali answers for each part (ক, খ, গ, ঘ) of this Creative Question (সৃজনশীল প্রশ্ন).
+
+উদ্দীপক (Stimulus):
+{$question->question_text}
+
+প্রশ্নসমূহ:
+{$partsText}
+{$prevBlock}
+Guidelines:
+1. ক (জ্ঞানমূলক - ১ নম্বর): 1–2 concise factual sentences directly answering the knowledge question.
+2. খ (অনুধাবনমূলক - ২ নম্বর): Two short paragraphs — Paragraph 1 states the core concept/answer; Paragraph 2 explains why/how based on textbook theory.
+3. গ (প্রয়োগমূলক - ৩ নম্বর): Structured in 3 parts (জ্ঞান + অনুধাবন + উদ্দীপকের সাথে প্রয়োগ/গাণিতিক বা ব্যাখ্যামূলক সমাধান).
+4. ঘ (উচ্চতর দক্ষতামূলক - ৪ নম্বর): Structured in 4 parts (সিদ্ধান্ত/মূল্যায়ন + পাঠ্যবইয়ের তত্ত্ব + উদ্দীপকের বিশ্লেষণ + চূড়ান্ত উপসংহার).
+5. Use KaTeX LaTeX notation (`\$...\$` inline, `\$\$...\$\$` display) for any mathematical equations, physics/chemistry formulas, or numerical calculations.
+6. {$altInstruction}
+
+Return STRICT JSON ONLY (no markdown fences) in this exact format:
+{
+  "answers": {
+    "ক": "...",
+    "খ": "...",
+    "গ": "...",
+    "ঘ": "..."
+  }
+}
+PROMPT;
+
+        $provider = AiProviderFactory::default('question_explain', []);
+        $raw = $provider->chat([
+            ['role' => 'user', 'content' => $prompt],
+        ], [
+            'temperature' => $alternative ? 0.65 : 0.3,
+            'max_tokens' => 2800,
+        ]);
+
+        $cleaned = trim($raw);
+        if (preg_match('/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i', $cleaned, $m)) {
+            $cleaned = $m[1];
+        } elseif (preg_match('/\{[\s\S]*"answers"[\s\S]*\}/', $cleaned, $m)) {
+            $cleaned = $m[0];
+        }
+
+        $decoded = json_decode($cleaned, true);
+        $answers = $decoded['answers'] ?? (is_array($decoded) ? $decoded : []);
+        $result = [];
+        foreach (['ক', 'খ', 'গ', 'ঘ'] as $key) {
+            if (! empty($answers[$key]) && is_string($answers[$key])) {
+                $result[$key] = trim($answers[$key]);
+            }
+        }
+
+        if (empty($result)) {
+            throw new \RuntimeException('AI returned an invalid CQ answer format.');
+        }
+
+        return $result;
+    }
+
+    /**
      * Helper to clean AI response string and parse JSON safely.
      */
     private function parseJsonResponse(string $rawResponse, array $fallbackHints = []): array

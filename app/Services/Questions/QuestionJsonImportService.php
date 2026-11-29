@@ -178,50 +178,104 @@ class QuestionJsonImportService
                 }
                 $existingHashes[$hashKey] = true;
 
-                $rawOptions = $q['options'] ?? [];
-                $formattedOptions = $this->formatOptions($rawOptions);
-                $correctOption = $this->determineCorrectOption($q['answer'] ?? null, $formattedOptions);
+                $isCq = (($q['question_type'] ?? '') === 'cq') || (isset($q['parts']) && is_array($q['parts']));
                 $subjectId = $this->resolveSubject($q['subject'] ?? null, $segment);
 
-                $pendingRows[] = [
-                    'segment' => $segment,
-                    'subject_id' => $subjectId,
-                    'topic_id' => null,
-                    'topic_name' => $q['topic'] ?? null,
-                    'institution' => $this->extractInstitution($examName),
-                    'exam_name' => $examName,
-                    'origin_tag' => $originTag,
-                    'year' => $year,
-                    'session' => null,
-                    'shift_or_set' => $shiftOrSet,
-                    'question_text' => $questionText,
-                    'question_type' => 'mcq',
-                    'options' => json_encode($formattedOptions, JSON_UNESCAPED_UNICODE),
-                    'correct_option' => $correctOption ?: 'A',
-                    'explanation' => !empty($q['explanation']) ? trim((string)$q['explanation']) : null,
-                    'marks' => 1.00,
-                    'negative_marks' => 0.25,
-                    'difficulty' => 'medium',
-                    'source_id' => $options['source_id'] ?? null,
-                    'source_url' => $readUrl,
-                    'ingestion_type' => 'json_import',
-                    'status' => $options['status'] ?? 'active',
-                    'verification_status' => 'verified',
-                    'verified_by_admin_id' => $options['admin_id'] ?? null,
-                    'verified_at' => now(),
-                    'is_public_to_all' => true,
-                    'allowed_student_types' => json_encode(['all']),
-                    'allowed_plan_ids' => json_encode(['all']),
-                    'meta' => json_encode([
-                        'chorcha_id' => $exam['id'] ?? null,
-                        'live_exam_url' => $exam['liveExamUrl'] ?? null,
-                        'original_subject' => $q['subject'] ?? null,
-                        'original_index' => $q['index'] ?? ($qIndex + 1),
-                        'imported_at' => now()->toIso8601String(),
-                    ], JSON_UNESCAPED_UNICODE),
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ];
+                if ($isCq) {
+                    $cqParts = $this->formatCqParts($q['parts'] ?? []);
+                    if (empty($cqParts)) {
+                        $totalSkipped++;
+                        continue;
+                    }
+                    $hasDriveAnswers = collect($cqParts)->contains(fn (array $p) => ! empty($p['answer']))
+                        || ! empty($q['explanation']);
+
+                    $pendingRows[] = [
+                        'segment' => $segment,
+                        'subject_id' => $subjectId,
+                        'topic_id' => null,
+                        'topic_name' => $q['topic'] ?? null,
+                        'institution' => $this->extractInstitution($examName),
+                        'exam_name' => $examName,
+                        'origin_tag' => $originTag,
+                        'year' => $year,
+                        'session' => null,
+                        'shift_or_set' => $shiftOrSet,
+                        'question_text' => $questionText,
+                        'question_type' => 'cq',
+                        'options' => json_encode($cqParts, JSON_UNESCAPED_UNICODE),
+                        'correct_option' => 'CQ',
+                        'explanation' => ! empty($q['explanation']) ? trim((string) $q['explanation']) : null,
+                        'marks' => 10.00,
+                        'negative_marks' => 0.00,
+                        'difficulty' => 'medium',
+                        'source_id' => $options['source_id'] ?? null,
+                        'source_url' => $readUrl,
+                        'ingestion_type' => 'json_import',
+                        'status' => $options['status'] ?? 'active',
+                        'verification_status' => 'verified',
+                        'verified_by_admin_id' => $options['admin_id'] ?? null,
+                        'verified_at' => now(),
+                        'is_public_to_all' => true,
+                        'allowed_student_types' => json_encode(['all']),
+                        'allowed_plan_ids' => json_encode(['all']),
+                        'meta' => json_encode([
+                            'chorcha_id' => $exam['id'] ?? null,
+                            'live_exam_url' => $exam['liveExamUrl'] ?? null,
+                            'original_subject' => $q['subject'] ?? null,
+                            'original_index' => $q['index'] ?? ($qIndex + 1),
+                            'answer_source' => $hasDriveAnswers ? 'drive' : 'none',
+                            'has_answers' => $hasDriveAnswers,
+                            'imported_at' => now()->toIso8601String(),
+                        ], JSON_UNESCAPED_UNICODE),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ];
+                } else {
+                    $rawOptions = $q['options'] ?? [];
+                    $formattedOptions = $this->formatOptions($rawOptions);
+                    $correctOption = $this->determineCorrectOption($q['answer'] ?? null, $formattedOptions);
+
+                    $pendingRows[] = [
+                        'segment' => $segment,
+                        'subject_id' => $subjectId,
+                        'topic_id' => null,
+                        'topic_name' => $q['topic'] ?? null,
+                        'institution' => $this->extractInstitution($examName),
+                        'exam_name' => $examName,
+                        'origin_tag' => $originTag,
+                        'year' => $year,
+                        'session' => null,
+                        'shift_or_set' => $shiftOrSet,
+                        'question_text' => $questionText,
+                        'question_type' => 'mcq',
+                        'options' => json_encode($formattedOptions, JSON_UNESCAPED_UNICODE),
+                        'correct_option' => $correctOption ?: 'A',
+                        'explanation' => !empty($q['explanation']) ? trim((string)$q['explanation']) : null,
+                        'marks' => 1.00,
+                        'negative_marks' => 0.25,
+                        'difficulty' => 'medium',
+                        'source_id' => $options['source_id'] ?? null,
+                        'source_url' => $readUrl,
+                        'ingestion_type' => 'json_import',
+                        'status' => $options['status'] ?? 'active',
+                        'verification_status' => 'verified',
+                        'verified_by_admin_id' => $options['admin_id'] ?? null,
+                        'verified_at' => now(),
+                        'is_public_to_all' => true,
+                        'allowed_student_types' => json_encode(['all']),
+                        'allowed_plan_ids' => json_encode(['all']),
+                        'meta' => json_encode([
+                            'chorcha_id' => $exam['id'] ?? null,
+                            'live_exam_url' => $exam['liveExamUrl'] ?? null,
+                            'original_subject' => $q['subject'] ?? null,
+                            'original_index' => $q['index'] ?? ($qIndex + 1),
+                            'imported_at' => now()->toIso8601String(),
+                        ], JSON_UNESCAPED_UNICODE),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ];
+                }
 
                 if (count($pendingRows) >= $batchSize) {
                     DB::table('question_banks')->insert($pendingRows);
@@ -480,6 +534,42 @@ class QuestionJsonImportService
                     'text' => $optStr,
                 ];
             }
+        }
+
+        return $formatted;
+    }
+
+    /**
+     * Normalize Creative Question (CQ) sub-questions (ক, খ, গ, ঘ) and optional saved answers.
+     *
+     * @param  array<int, array<string, mixed>>  $rawParts
+     * @return array<int, array{key: string, marks: int, question: string, answer: ?string}>
+     */
+    public function formatCqParts(array $rawParts): array
+    {
+        $defaultKeys = ['ক', 'খ', 'গ', 'ঘ'];
+        $defaultMarks = ['ক' => 1, 'খ' => 2, 'গ' => 3, 'ঘ' => 4];
+        $formatted = [];
+
+        foreach ($rawParts as $index => $part) {
+            if (! is_array($part)) {
+                continue;
+            }
+            $key = trim((string) ($part['key'] ?? ($defaultKeys[$index] ?? '')));
+            $qText = trim((string) ($part['question'] ?? ''));
+            if ($key === '' || $qText === '') {
+                continue;
+            }
+            $ans = isset($part['answer']) && trim((string) $part['answer']) !== ''
+                ? trim((string) $part['answer'])
+                : null;
+
+            $formatted[] = [
+                'key' => $key,
+                'marks' => (int) ($part['marks'] ?? ($defaultMarks[$key] ?? ($index + 1))),
+                'question' => $qText,
+                'answer' => $ans,
+            ];
         }
 
         return $formatted;

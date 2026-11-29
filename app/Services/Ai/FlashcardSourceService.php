@@ -161,7 +161,9 @@ class FlashcardSourceService
     {
         $subject = QuestionSubject::findOrFail($subjectId);
 
-        $query = QuestionBank::published()->where('subject_id', $subjectId);
+        $query = QuestionBank::published()
+            ->where('question_type', 'mcq')
+            ->where('subject_id', $subjectId);
 
         if ($sector) {
             $query->where('segment', $sector);

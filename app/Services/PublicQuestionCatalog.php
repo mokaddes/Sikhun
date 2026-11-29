@@ -260,6 +260,7 @@ class PublicQuestionCatalog
     {
         $query = QuestionBank::query()
             ->published()
+            ->where('question_type', 'mcq')
             ->where('segment', $collection['segment'])
             ->where('question_text', '!=', '');
 

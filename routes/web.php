@@ -256,6 +256,9 @@ Route::middleware(['auth:web', 'student.active'])->group(function () {
     // Student Question Bank Practice, Mock Test Generator, & AI Explainer
     Route::get('/question-bank', [QuestionBankPracticeController::class, 'index'])->name('student.question-bank.index');
     Route::post('/question-bank/{id}/ai-explain', [QuestionBankPracticeController::class, 'aiExplain'])->name('student.question-bank.ai-explain');
+    Route::post('/question-bank/{id}/cq-answer', [QuestionBankPracticeController::class, 'cqAnswer'])
+        ->middleware('throttle:ai')
+        ->name('student.question-bank.cq-answer');
     Route::post('/question-bank/generate-test', [QuestionBankPracticeController::class, 'generateTest'])->name('student.question-bank.generate-test');
 
     // Mistake Review & Revision Book ("আমার ভুলসমূহ")

@@ -86,6 +86,10 @@ class QuestionBankPracticeController extends Controller
             }
         }
 
+        if ($request->filled('type') && in_array($request->input('type'), ['mcq', 'cq'], true)) {
+            $query->where('question_type', $request->input('type'));
+        }
+
         // Support search query for questions
         if ($request->filled('search')) {
             $search = trim($request->input('search'));
@@ -98,6 +102,59 @@ class QuestionBankPracticeController extends Controller
         }
 
         $questions = $query->latest('id')->paginate(20)->withQueryString();
+
+        // Enforce server-side Free vs Pro CQ answer gating:
+        // - ক & খ saved answers are always free.
+        // - গ & ঘ answers, full model explanation, & alternative answers require Pro ($isPaid).
+        $questions->getCollection()->transform(function (QuestionBank $q) use ($isPaid) {
+            if (($q->question_type ?? 'mcq') !== 'cq') {
+                return $q;
+            }
+
+            $parts = is_array($q->options) ? $q->options : [];
+            $hasAnySaved = ! empty($q->explanation);
+            $sanitizedParts = [];
+
+            foreach ($parts as $idx => $part) {
+                if (! is_array($part)) {
+                    continue;
+                }
+                $key = $part['key'] ?? ['ক', 'খ', 'গ', 'ঘ'][$idx] ?? '';
+                $hasAns = isset($part['answer']) && trim((string) $part['answer']) !== '';
+                if ($hasAns) {
+                    $hasAnySaved = true;
+                }
+                $isProPart = in_array($key, ['গ', 'ঘ'], true);
+                $sanitizedParts[] = [
+                    'key' => $key,
+                    'marks' => (int) ($part['marks'] ?? ($idx + 1)),
+                    'question' => (string) ($part['question'] ?? ''),
+                    'answer' => ($isProPart && ! $isPaid) ? null : ($hasAns ? (string) $part['answer'] : null),
+                    'has_answer' => $hasAns,
+                    'is_pro' => $isProPart,
+                    'locked' => $isProPart && ! $isPaid,
+                ];
+            }
+
+            $meta = is_array($q->meta) ? $q->meta : [];
+            $q->setAttribute('options', $sanitizedParts);
+            $q->setAttribute('has_saved_answers', $hasAnySaved);
+            $q->setAttribute('answer_source', $meta['answer_source'] ?? ($hasAnySaved ? 'drive' : 'none'));
+            $q->setAttribute('alternative_answers', $isPaid ? ($meta['alternative_cq_answers'] ?? []) : []);
+
+            if (! $isPaid) {
+                $q->setAttribute('explanation', null);
+                unset($meta['alternative_cq_answers']);
+                $q->setAttribute('meta', $meta);
+            }
+
+            return $q;
+        });
+
+        $typeCounts = [
+            'mcq' => QuestionBank::published()->where('segment', $activeSector)->where('question_type', 'mcq')->count(),
+            'cq' => QuestionBank::published()->where('segment', $activeSector)->where('question_type', 'cq')->count(),
+        ];
 
         // Available subjects for the active sector (derive from published questions so shared subjects like Physics/Chemistry/Biology also show for HSC)
         $subjects = QuestionSubject::active()
@@ -125,9 +182,10 @@ class QuestionBankPracticeController extends Controller
             'questions' => $questions,
             'subjects' => $subjects,
             'exams' => $exams,
-            'filters' => array_merge($request->only(['mode', 'subject_id', 'origin_tag', 'search']), [
+            'filters' => array_merge($request->only(['mode', 'subject_id', 'origin_tag', 'search', 'type']), [
                 'sector' => $activeSector,
             ]),
+            'typeCounts' => $typeCounts,
             'isPaid' => $isPaid,
             'studentType' => $studentType,
             'lockedToGoal' => false,
@@ -179,6 +237,142 @@ class QuestionBankPracticeController extends Controller
     }
 
     /**
+     * Fetch cached/Drive CQ answers or generate on-demand via AI and persist in DB.
+     * Supports "Try Another Answer" (regenerate: true) exclusively for Pro subscribers.
+     * Free users receive ক & খ answers; গ & ঘ remain Pro-gated.
+     */
+    public function cqAnswer(Request $request, int $id): JsonResponse
+    {
+        $student = auth('web')->user();
+        $isPaid = (bool) ($student?->activeSubscription || ($student && app(AccessGrantService::class)->hasActiveAccess($student)));
+        $regenerate = $request->boolean('regenerate');
+
+        if ($regenerate && ! $isPaid) {
+            return response()->json([
+                'success' => false,
+                'requires_upgrade' => true,
+                'message' => 'অন্য পদ্ধতিতে বিকল্প উত্তর (Try Another Answer) দেখার সুবিধাটি শুধুমাত্র প্রো (Pro) শিক্ষার্থীদের জন্য।',
+            ], 403);
+        }
+
+        $question = QuestionBank::with('subject')->findOrFail($id);
+        abort_unless(($question->question_type ?? 'mcq') === 'cq', 422, 'Selected question is not a Creative Question (CQ).');
+
+        $parts = is_array($question->options) ? $question->options : [];
+        $hasCachedParts = collect($parts)->contains(fn ($p) => is_array($p) && ! empty($p['answer']));
+        $meta = is_array($question->meta) ? $question->meta : [];
+
+        // Return DB/Drive-cached answers without calling AI unless Pro explicitly clicked "Try Another Answer"
+        if (! $regenerate && ($hasCachedParts || ! empty($question->explanation))) {
+            return response()->json([
+                'success' => true,
+                'source' => $meta['answer_source'] ?? 'drive',
+                'parts' => $this->sanitizeCqPartsForResponse($parts, $isPaid),
+                'explanation' => $isPaid ? $question->explanation : null,
+                'alternative_answers' => $isPaid ? ($meta['alternative_cq_answers'] ?? []) : [],
+            ]);
+        }
+
+        try {
+            $previousAnswers = [];
+            foreach ($parts as $p) {
+                if (is_array($p) && ! empty($p['key']) && ! empty($p['answer'])) {
+                    $previousAnswers[$p['key']] = $p['answer'];
+                }
+            }
+
+            $generated = app(QuestionAiStructuringService::class)->generateCqAnswer(
+                $question,
+                $question->subject?->name_bn,
+                $regenerate,
+                $previousAnswers
+            );
+
+            if ($regenerate) {
+                $altList = is_array($meta['alternative_cq_answers'] ?? null) ? $meta['alternative_cq_answers'] : [];
+                $altList[] = [
+                    'created_at' => now()->toIso8601String(),
+                    'answers' => $generated,
+                ];
+                // Keep last 5 alternative versions
+                $meta['alternative_cq_answers'] = array_slice($altList, -5);
+                $question->meta = $meta;
+                $question->save();
+
+                return response()->json([
+                    'success' => true,
+                    'source' => 'ai_alternative',
+                    'parts' => $this->sanitizeCqPartsForResponse($parts, $isPaid),
+                    'explanation' => $question->explanation,
+                    'alternative_answers' => $meta['alternative_cq_answers'],
+                ]);
+            }
+
+            // Persist initial AI-generated answers into DB so all future learners get instant DB cache
+            $updatedParts = [];
+            foreach ($parts as $idx => $p) {
+                if (! is_array($p)) {
+                    continue;
+                }
+                $key = $p['key'] ?? (['ক', 'খ', 'গ', 'ঘ'][$idx] ?? '');
+                $existingAns = isset($p['answer']) && trim((string) $p['answer']) !== '' ? $p['answer'] : null;
+                $p['answer'] = $existingAns ?? ($generated[$key] ?? null);
+                $updatedParts[] = $p;
+            }
+
+            $question->options = $updatedParts;
+            $meta['answer_source'] = ($meta['answer_source'] ?? null) === 'drive' ? 'drive+ai' : 'ai_cached';
+            $meta['has_answers'] = true;
+            $meta['ai_answered_at'] = now()->toIso8601String();
+            $question->meta = $meta;
+            $question->save();
+
+            return response()->json([
+                'success' => true,
+                'source' => $meta['answer_source'],
+                'parts' => $this->sanitizeCqPartsForResponse($updatedParts, $isPaid),
+                'explanation' => $isPaid ? $question->explanation : null,
+                'alternative_answers' => $isPaid ? ($meta['alternative_cq_answers'] ?? []) : [],
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'AI দিয়ে সৃজনশীল উত্তর তৈরি করতে সাময়িক সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।',
+            ], 500);
+        }
+    }
+
+    /**
+     * Strip গ & ঘ answers for non-Pro students.
+     *
+     * @param  array<int, array<string, mixed>>  $parts
+     * @return array<int, array<string, mixed>>
+     */
+    private function sanitizeCqPartsForResponse(array $parts, bool $isPaid): array
+    {
+        $out = [];
+        foreach ($parts as $idx => $p) {
+            if (! is_array($p)) {
+                continue;
+            }
+            $key = $p['key'] ?? (['ক', 'খ', 'গ', 'ঘ'][$idx] ?? '');
+            $hasAns = isset($p['answer']) && trim((string) $p['answer']) !== '';
+            $isProPart = in_array($key, ['গ', 'ঘ'], true);
+            $out[] = [
+                'key' => $key,
+                'marks' => (int) ($p['marks'] ?? ($idx + 1)),
+                'question' => (string) ($p['question'] ?? ''),
+                'answer' => ($isProPart && ! $isPaid) ? null : ($hasAns ? (string) $p['answer'] : null),
+                'has_answer' => $hasAns,
+                'is_pro' => $isProPart,
+                'locked' => $isProPart && ! $isPaid,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
      * Generate custom mock test from QuestionBank.
      */
     public function generateTest(Request $request): JsonResponse
@@ -215,10 +409,11 @@ class QuestionBankPracticeController extends Controller
 
         $segment = $validated['sector'] ?? (in_array($studentType, ['admission', 'job', 'hsc', 'ssc'], true) ? $studentType : null);
 
-        // Query random questions matching criteria
+        // Query random MCQ questions matching criteria
         $query = QuestionBank::query()
             ->with('subject')
-            ->published();
+            ->published()
+            ->where('question_type', 'mcq');
         if ($segment) {
             $query->where('segment', $segment);
         }

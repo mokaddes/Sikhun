@@ -65,6 +65,11 @@ class QuestionJsonImportService
         'হিসাববিজ্ঞান' => ['bn' => 'হিসাববিজ্ঞান', 'en' => 'Accounting', 'slug' => 'accounting'],
         'ফিন্যান্স, ব্যাংকিং ও বিমা' => ['bn' => 'ফিন্যান্স, ব্যাংকিং ও বিমা', 'en' => 'Finance, Banking & Insurance', 'slug' => 'finance-banking'],
         'ব্যবসায় সংগঠন ও ব্যবস্থাপনা' => ['bn' => 'ব্যবসায় সংগঠন ও ব্যবস্থাপনা', 'en' => 'Business Organization & Management', 'slug' => 'business-management'],
+        'অর্থনীতি' => ['bn' => 'অর্থনীতি', 'en' => 'Economics', 'slug' => 'economics'],
+        'কৃষিশিক্ষা' => ['bn' => 'কৃষিশিক্ষা', 'en' => 'Agriculture Studies', 'slug' => 'agriculture-studies'],
+        'গার্হস্থ্য বিজ্ঞান' => ['bn' => 'গার্হস্থ্য বিজ্ঞান', 'en' => 'Home Science', 'slug' => 'home-science'],
+        'ক্যারিয়ার শিক্ষা' => ['bn' => 'ক্যারিয়ার শিক্ষা', 'en' => 'Career Education', 'slug' => 'career-education'],
+        'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা' => ['bn' => 'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা', 'en' => 'History of Bangladesh & World Civilization', 'slug' => 'history-bangladesh-world'],
     ];
 
     public function __construct()

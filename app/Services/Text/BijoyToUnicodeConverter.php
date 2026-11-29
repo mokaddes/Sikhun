@@ -247,10 +247,21 @@ class BijoyToUnicodeConverter
         }
 
         $xmlStr = $zip->getFromName('word/document.xml');
+        $stylesStr = $zip->getFromName('word/styles.xml') ?: '';
         $zip->close();
 
         if ($xmlStr === false) {
             return [];
+        }
+
+        $defaultIsBijoy = false;
+        if ($stylesStr !== '') {
+            foreach (self::BIJOY_FONTS as $bf) {
+                if (str_contains($stylesStr, $bf)) {
+                    $defaultIsBijoy = true;
+                    break;
+                }
+            }
         }
 
         $dom = new DOMDocument();
@@ -270,7 +281,7 @@ class BijoyToUnicodeConverter
         $lines = [];
         foreach ($body->childNodes as $child) {
             if ($child->nodeName === 'w:p') {
-                $txt = $this->convertParagraph($child, $xpath, $preserveCorrectTag);
+                $txt = $this->convertParagraph($child, $xpath, $preserveCorrectTag, $defaultIsBijoy);
                 if ($txt !== '') {
                     $lines[] = $txt;
                 }
@@ -280,7 +291,7 @@ class BijoyToUnicodeConverter
                     foreach ($xpath->query('./w:tc', $tr) as $tc) {
                         $cellParts = [];
                         foreach ($xpath->query('.//w:p', $tc) as $cp) {
-                            $ct = $this->convertParagraph($cp, $xpath, $preserveCorrectTag);
+                            $ct = $this->convertParagraph($cp, $xpath, $preserveCorrectTag, $defaultIsBijoy);
                             if ($ct !== '') {
                                 $cellParts[] = $ct;
                             }
@@ -298,7 +309,7 @@ class BijoyToUnicodeConverter
         return $lines;
     }
 
-    private function convertParagraph(DOMNode $p, DOMXPath $xpath, bool $preserveCorrectTag): string
+    private function convertParagraph(DOMNode $p, DOMXPath $xpath, bool $preserveCorrectTag, bool $defaultIsBijoy = false): string
     {
         $runs = $xpath->query('.//w:r', $p);
         $segments = [];
@@ -312,6 +323,17 @@ class BijoyToUnicodeConverter
                     ?: $fontNode->getAttribute('w:cs');
             }
 
+            // Detect Wingdings / Wingdings 2 filled-circle correct-answer symbol (<w:sym>)
+            $symNode = $xpath->query('.//w:sym', $r)->item(0);
+            if ($symNode instanceof DOMElement) {
+                $symFont = $symNode->getAttribute('w:font');
+                $symChar = strtoupper($symNode->getAttribute('w:char'));
+                if ($preserveCorrectTag && str_starts_with($symFont, 'Wingdings') && in_array($symChar, ['F098', 'F097', 'F09F', 'F06C', 'F070'], true)) {
+                    $segments[] = ['type' => 'literal', 'text' => ' [ANS_BULLET] '];
+                }
+                continue;
+            }
+
             $tNodes = $xpath->query('.//w:t', $r);
             $chunk = '';
             foreach ($tNodes as $t) {
@@ -319,6 +341,22 @@ class BijoyToUnicodeConverter
             }
             if ($chunk === '') {
                 continue;
+            }
+
+            // Handle filled-circle correct-answer marker (⬤) in Wingdings 2 or text runs
+            if (str_contains($chunk, '⬤') || ($font === 'Wingdings 2' && trim($chunk) !== '')) {
+                if ($preserveCorrectTag) {
+                    $chunk = str_replace('⬤', ' [ANS_BULLET] ', $chunk);
+                    if ($font === 'Wingdings 2' && ! str_contains($chunk, '[ANS_BULLET]')) {
+                        $segments[] = ['type' => 'literal', 'text' => ' [ANS_BULLET] '];
+                        continue;
+                    }
+                } else {
+                    $chunk = str_replace('⬤', ' ', $chunk);
+                    if ($font === 'Wingdings 2') {
+                        continue;
+                    }
+                }
             }
 
             // Handle SulSym / ProshnaP MCQ option letter markers cleanly
@@ -329,7 +367,22 @@ class BijoyToUnicodeConverter
             }
 
             $isBijoy = in_array($font, self::BIJOY_FONTS, true)
-                || preg_match('/[†‡ˆ‰©¶ÁÖª«¨¤ÆÈ³œš›û×Ø]/u', $chunk) === 1;
+                || preg_match('/[†‡ˆ‰©¶ÁÖª«¨¤ÆÈ³œš›û×Ø]/u', $chunk) === 1
+                || ($font === '' && $defaultIsBijoy && ! str_contains($chunk, '[ANS_BULLET]'));
+
+            if (str_contains($chunk, '[ANS_BULLET]')) {
+                $parts = explode('[ANS_BULLET]', $chunk);
+                foreach ($parts as $pi => $part) {
+                    if ($pi > 0) {
+                        $segments[] = ['type' => 'literal', 'text' => ' [ANS_BULLET] '];
+                    }
+                    if ($part !== '') {
+                        $pType = ($font === '' && $defaultIsBijoy) ? 'bijoy' : 'literal';
+                        $segments[] = ['type' => $pType, 'text' => $part];
+                    }
+                }
+                continue;
+            }
 
             $segType = $isBijoy ? 'bijoy' : 'literal';
             $lastIdx = count($segments) - 1;

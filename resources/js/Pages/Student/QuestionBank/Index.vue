@@ -32,6 +32,7 @@ const props = defineProps({
     exams: Array,
     filters: Object,
     typeCounts: { type: Object, default: () => ({ mcq: 0, cq: 0 }) },
+    hasCqInSector: { type: Boolean, default: false },
     isPaid: Boolean,
     studentType: String,
     lockedToGoal: Boolean,
@@ -122,6 +123,17 @@ const activeType = ref(props.filters?.type || 'all'); // 'all', 'mcq', 'cq'
 const selectedSubjectId = ref(props.filters?.subject_id || '');
 const selectedOriginTag = ref(props.filters?.origin_tag || '');
 
+watch(() => props.filters, (f) => {
+    if (!f) return;
+    activeMode.value = f.mode || 'all';
+    activeType.value = f.type || 'all';
+    selectedSubjectId.value = f.subject_id || '';
+    selectedOriginTag.value = f.origin_tag || '';
+    searchInput.value = f.search || '';
+}, { deep: true });
+
+const showCqFilter = computed(() => Boolean(props.hasCqInSector) || (props.typeCounts?.cq ?? 0) > 0);
+
 const subjectSearch = ref('');
 const examSearch = ref('');
 const showMobileDrawer = ref(false);
@@ -188,6 +200,10 @@ function setSector(secKey) {
 
 function setType(qType) {
     activeType.value = qType;
+    if (qType !== 'all' && Number(props.typeCounts?.[qType] || 0) === 0) {
+        selectedSubjectId.value = '';
+        selectedOriginTag.value = '';
+    }
     applyFilter();
 }
 
@@ -554,19 +570,19 @@ async function handleGenerateTest() {
                     </div>
 
                     <!-- Question Type Filter: All / MCQ / CQ (shown when CQ questions exist in this sector) -->
-                    <div v-if="(props.typeCounts?.cq ?? 0) > 0" class="mt-2.5 grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface2)] p-1 text-[11px] font-bold">
+                    <div v-if="showCqFilter" class="mt-2.5 grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface2)] p-1 text-[10px] sm:text-[11px] font-bold">
                         <button
                             type="button"
                             @click="setType('all')"
-                            class="rounded-lg py-1.5 transition text-center cursor-pointer"
+                            class="rounded-lg py-1.5 px-1 transition text-center cursor-pointer truncate"
                             :class="activeType === 'all' ? 'bg-[var(--primary)] text-white shadow-xs' : 'text-[var(--text-muted)] hover:text-[var(--text)]'"
                         >
-                            সব ধরন
+                            সব ({{ toBnDigits((props.typeCounts?.mcq || 0) + (props.typeCounts?.cq || 0)) }})
                         </button>
                         <button
                             type="button"
                             @click="setType('mcq')"
-                            class="rounded-lg py-1.5 transition text-center cursor-pointer"
+                            class="rounded-lg py-1.5 px-1 transition text-center cursor-pointer truncate"
                             :class="activeType === 'mcq' ? 'bg-[var(--primary)] text-white shadow-xs' : 'text-[var(--text-muted)] hover:text-[var(--text)]'"
                         >
                             MCQ ({{ toBnDigits(props.typeCounts?.mcq || 0) }})
@@ -574,7 +590,7 @@ async function handleGenerateTest() {
                         <button
                             type="button"
                             @click="setType('cq')"
-                            class="rounded-lg py-1.5 transition text-center cursor-pointer"
+                            class="rounded-lg py-1.5 px-1 transition text-center cursor-pointer truncate"
                             :class="activeType === 'cq' ? 'bg-emerald-600 text-white shadow-xs' : 'text-[var(--text-muted)] hover:text-[var(--text)]'"
                         >
                             সৃজনশীল ({{ toBnDigits(props.typeCounts?.cq || 0) }})
@@ -766,7 +782,7 @@ async function handleGenerateTest() {
                         />
                     </form>
                     <!-- Top Question Type Pill Strip (also accessible on mobile/desktop top bar) -->
-                    <div v-if="(props.typeCounts?.cq ?? 0) > 0" class="w-full pt-2 border-t border-[var(--border)] flex flex-wrap items-center gap-2 text-xs">
+                    <div v-if="showCqFilter" class="w-full pt-2 border-t border-[var(--border)] flex flex-wrap items-center gap-2 text-xs">
                         <span class="font-bold text-[var(--text-muted)]">প্রশ্নের ধরন:</span>
                         <button
                             type="button"
@@ -1232,6 +1248,37 @@ async function handleGenerateTest() {
                                     <div class="text-[10px] opacity-75 font-mono">
                                         {{ props.sectorCounts?.[sec.key] > 0 ? toBnDigits(props.sectorCounts[sec.key]) : 'শীঘ্রই' }}
                                     </div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Question Type selection (Mobile) -->
+                        <div v-if="showCqFilter">
+                            <label class="block text-xs font-bold text-[var(--text-muted)] mb-2 uppercase">প্রশ্নের ধরন</label>
+                            <div class="grid grid-cols-3 gap-1.5">
+                                <button
+                                    type="button"
+                                    @click="setType('all'); showMobileDrawer = false;"
+                                    class="p-2 rounded-xl border text-[11px] font-bold text-center transition"
+                                    :class="activeType === 'all' ? 'border-[var(--primary)] bg-[var(--primary)] text-white' : 'border-[var(--border)] bg-[var(--surface2)] text-[var(--text)]'"
+                                >
+                                    সব ({{ toBnDigits((props.typeCounts?.mcq || 0) + (props.typeCounts?.cq || 0)) }})
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="setType('mcq'); showMobileDrawer = false;"
+                                    class="p-2 rounded-xl border text-[11px] font-bold text-center transition"
+                                    :class="activeType === 'mcq' ? 'border-[var(--primary)] bg-[var(--primary)] text-white' : 'border-[var(--border)] bg-[var(--surface2)] text-[var(--text)]'"
+                                >
+                                    MCQ ({{ toBnDigits(props.typeCounts?.mcq || 0) }})
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="setType('cq'); showMobileDrawer = false;"
+                                    class="p-2 rounded-xl border text-[11px] font-bold text-center transition"
+                                    :class="activeType === 'cq' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-[var(--border)] bg-[var(--surface2)] text-[var(--text)]'"
+                                >
+                                    সৃজনশীল ({{ toBnDigits(props.typeCounts?.cq || 0) }})
                                 </button>
                             </div>
                         </div>

@@ -57,49 +57,66 @@ class QuestionBankPracticeController extends Controller
         // Check if student is a paid subscriber
         $isPaid = (bool) ($student?->activeSubscription || ($student && app(AccessGrantService::class)->hasActiveAccess($student)));
 
+        $mode = $request->input('mode');
+        $activeType = ($request->filled('type') && in_array($request->input('type'), ['mcq', 'cq'], true))
+            ? $request->input('type')
+            : null;
+        $activeSubjectId = $request->filled('subject_id') ? (int) $request->input('subject_id') : null;
+        $activeOriginTag = $request->filled('origin_tag') ? trim((string) $request->input('origin_tag')) : null;
+        $activeTopicId = $request->filled('topic_id') ? (int) $request->input('topic_id') : null;
+        $activeExamName = (! $activeOriginTag && $request->filled('exam_name'))
+            ? trim((string) $request->input('exam_name'))
+            : null;
+        $activeSearch = $request->filled('search') ? trim((string) $request->input('search')) : null;
+
+        // If a subject is selected alongside an exam (origin_tag) that does not exist under that subject
+        // (for that type if active), drop the incompatible exam filter so switching subjects works seamlessly.
+        if ($activeSubjectId && $activeOriginTag) {
+            $pairExists = QuestionBank::published()
+                ->where('segment', $activeSector)
+                ->where('subject_id', $activeSubjectId)
+                ->where('origin_tag', $activeOriginTag)
+                ->when($activeType, fn ($q) => $q->where('question_type', $activeType))
+                ->exists();
+
+            if (! $pairExists) {
+                $activeOriginTag = null;
+            }
+        }
+
+        $applySearch = function ($builder) use ($activeSearch) {
+            if (! $activeSearch) {
+                return $builder;
+            }
+
+            return $builder->where(function ($q) use ($activeSearch) {
+                $q->where('question_text', 'like', "%{$activeSearch}%")
+                    ->orWhere('origin_tag', 'like', "%{$activeSearch}%")
+                    ->orWhere('institution', 'like', "%{$activeSearch}%")
+                    ->orWhere('exam_name', 'like', "%{$activeSearch}%");
+            });
+        };
+
         $query = QuestionBank::query()
             ->with(['subject', 'topic'])
             ->published()
             ->where('segment', $activeSector); // Strictly isolated by sector
 
-        $mode = $request->input('mode');
-
-        if ($mode === 'exam') {
-            if ($request->filled('origin_tag')) {
-                $query->where('origin_tag', $request->input('origin_tag'));
-            } elseif ($request->filled('exam_name')) {
-                $query->where('exam_name', $request->input('exam_name'));
-            }
-        } elseif ($mode === 'subject') {
-            if ($request->filled('subject_id')) {
-                $query->where('subject_id', (int) $request->input('subject_id'));
-            }
-            if ($request->filled('topic_id')) {
-                $query->where('topic_id', (int) $request->input('topic_id'));
-            }
-        } else {
-            if ($request->filled('origin_tag')) {
-                $query->where('origin_tag', $request->input('origin_tag'));
-            }
-            if ($request->filled('subject_id')) {
-                $query->where('subject_id', (int) $request->input('subject_id'));
-            }
+        if ($activeSubjectId) {
+            $query->where('subject_id', $activeSubjectId);
         }
-
-        if ($request->filled('type') && in_array($request->input('type'), ['mcq', 'cq'], true)) {
-            $query->where('question_type', $request->input('type'));
+        if ($activeTopicId) {
+            $query->where('topic_id', $activeTopicId);
         }
-
-        // Support search query for questions
-        if ($request->filled('search')) {
-            $search = trim($request->input('search'));
-            $query->where(function ($q) use ($search) {
-                $q->where('question_text', 'like', "%{$search}%")
-                  ->orWhere('origin_tag', 'like', "%{$search}%")
-                  ->orWhere('institution', 'like', "%{$search}%")
-                  ->orWhere('exam_name', 'like', "%{$search}%");
-            });
+        if ($activeOriginTag) {
+            $query->where('origin_tag', $activeOriginTag);
+        } elseif ($activeExamName) {
+            $query->where('exam_name', $activeExamName);
         }
+        if ($activeType) {
+            $query->where('question_type', $activeType);
+        }
+        $applySearch($query);
 
         $questions = $query->latest('id')->paginate(20)->withQueryString();
 
@@ -151,26 +168,56 @@ class QuestionBankPracticeController extends Controller
             return $q;
         });
 
+        $sectorHasCq = QuestionBank::published()
+            ->where('segment', $activeSector)
+            ->where('question_type', 'cq')
+            ->exists();
+
+        // Type counts scoped by active subject, exam, and search filters
+        $typeCountBase = QuestionBank::published()
+            ->where('segment', $activeSector)
+            ->when($activeSubjectId, fn ($q) => $q->where('subject_id', $activeSubjectId))
+            ->when($activeTopicId, fn ($q) => $q->where('topic_id', $activeTopicId))
+            ->when($activeOriginTag, fn ($q) => $q->where('origin_tag', $activeOriginTag))
+            ->when(! $activeOriginTag && $activeExamName, fn ($q) => $q->where('exam_name', $activeExamName));
+        $applySearch($typeCountBase);
+
+        $typeCountsRaw = (clone $typeCountBase)
+            ->selectRaw('question_type, COUNT(*) as cnt')
+            ->groupBy('question_type')
+            ->pluck('cnt', 'question_type');
+
         $typeCounts = [
-            'mcq' => QuestionBank::published()->where('segment', $activeSector)->where('question_type', 'mcq')->count(),
-            'cq' => QuestionBank::published()->where('segment', $activeSector)->where('question_type', 'cq')->count(),
+            'mcq' => (int) ($typeCountsRaw['mcq'] ?? 0),
+            'cq' => (int) ($typeCountsRaw['cq'] ?? 0),
         ];
 
-        // Available subjects for the active sector (derive from published questions so shared subjects like Physics/Chemistry/Biology also show for HSC)
+        // Available subjects scoped by active type (mcq/cq), exam, and search filters
+        $subjectScope = function ($q) use ($activeSector, $activeType, $activeOriginTag, $activeExamName, $applySearch) {
+            $q->published()
+                ->where('segment', $activeSector)
+                ->when($activeType, fn ($b) => $b->where('question_type', $activeType))
+                ->when($activeOriginTag, fn ($b) => $b->where('origin_tag', $activeOriginTag))
+                ->when(! $activeOriginTag && $activeExamName, fn ($b) => $b->where('exam_name', $activeExamName));
+            $applySearch($q);
+        };
+
         $subjects = QuestionSubject::active()
-            ->whereHas('questions', function ($q) use ($activeSector) {
-                $q->published()->where('segment', $activeSector);
-            })
-            ->withCount(['questions' => function ($q) use ($activeSector) {
-                $q->published()->where('segment', $activeSector);
-            }])
+            ->whereHas('questions', $subjectScope)
+            ->withCount(['questions' => $subjectScope])
             ->orderByDesc('questions_count')
             ->get(['id', 'name_bn', 'name_en', 'slug', 'segment', 'icon', 'order']);
 
-        // Available exams for the active sector distinct by origin_tag, exam_name, institution, year with counts
-        $exams = QuestionBank::published()
+        // Available exams scoped by active subject, type (mcq/cq), and search filters
+        $examsQuery = QuestionBank::published()
             ->where('segment', $activeSector)
             ->whereNotNull('origin_tag')
+            ->when($activeType, fn ($q) => $q->where('question_type', $activeType))
+            ->when($activeSubjectId, fn ($q) => $q->where('subject_id', $activeSubjectId))
+            ->when($activeTopicId, fn ($q) => $q->where('topic_id', $activeTopicId));
+        $applySearch($examsQuery);
+
+        $exams = $examsQuery
             ->selectRaw('origin_tag, exam_name, institution, year, count(*) as count')
             ->groupBy('origin_tag', 'exam_name', 'institution', 'year')
             ->having('count', '>', 0)
@@ -182,10 +229,16 @@ class QuestionBankPracticeController extends Controller
             'questions' => $questions,
             'subjects' => $subjects,
             'exams' => $exams,
-            'filters' => array_merge($request->only(['mode', 'subject_id', 'origin_tag', 'search', 'type']), [
+            'filters' => [
+                'mode' => $mode,
+                'subject_id' => $activeSubjectId ? (string) $activeSubjectId : null,
+                'origin_tag' => $activeOriginTag,
+                'search' => $activeSearch,
+                'type' => $activeType,
                 'sector' => $activeSector,
-            ]),
+            ],
             'typeCounts' => $typeCounts,
+            'hasCqInSector' => $sectorHasCq,
             'isPaid' => $isPaid,
             'studentType' => $studentType,
             'lockedToGoal' => false,

@@ -233,4 +233,98 @@ class CqQuestionBankTest extends TestCase
         $this->assertEquals('ai_cached', $cq->meta['answer_source'] ?? null);
         $this->assertCount(1, $cq->meta['alternative_cq_answers'] ?? []);
     }
+
+    public function test_filter_wise_counts_and_subject_wise_exam_filtering(): void
+    {
+        $student = $this->createStudent(false);
+
+        $physics = QuestionSubject::create([
+            'name_bn' => 'পদার্থবিজ্ঞান',
+            'name_en' => 'Physics',
+            'slug' => 'physics-ssc-test',
+            'segment' => 'ssc',
+            'is_active' => true,
+        ]);
+
+        $economics = QuestionSubject::create([
+            'name_bn' => 'অর্থনীতি',
+            'name_en' => 'Economics',
+            'slug' => 'economics-ssc-test',
+            'segment' => 'ssc',
+            'is_active' => true,
+        ]);
+
+        QuestionBank::create([
+            'segment' => 'ssc',
+            'subject_id' => $physics->id,
+            'exam_name' => 'SSC Physics MCQ 2024',
+            'origin_tag' => 'SSC-PHY-MCQ',
+            'question_text' => 'বলের একক কী?',
+            'question_type' => 'mcq',
+            'options' => ['A' => 'নিউটন', 'B' => 'জুল', 'C' => 'ওয়াট', 'D' => 'প্যাসকেল'],
+            'correct_option' => 'A',
+            'status' => 'active',
+            'is_public_to_all' => true,
+        ]);
+
+        QuestionBank::create([
+            'segment' => 'ssc',
+            'subject_id' => $economics->id,
+            'exam_name' => 'SSC Economics MCQ 2024',
+            'origin_tag' => 'SSC-ECO-MCQ',
+            'question_text' => 'চাহিদা বিধি কী?',
+            'question_type' => 'mcq',
+            'options' => ['A' => 'বিপরীত', 'B' => 'সরাসরি', 'C' => 'সমান', 'D' => 'শূন্য'],
+            'correct_option' => 'A',
+            'status' => 'active',
+            'is_public_to_all' => true,
+        ]);
+
+        QuestionBank::create([
+            'segment' => 'ssc',
+            'subject_id' => $economics->id,
+            'exam_name' => 'SSC Economics CQ 2024',
+            'origin_tag' => 'SSC-ECO-CQ',
+            'question_text' => 'রহিম বাজারে চাহিদা ও জোগান বিশ্লেষণ করল।',
+            'question_type' => 'cq',
+            'options' => [
+                ['key' => 'ক', 'marks' => 1, 'question' => 'চাহিদা কী?', 'answer' => 'উত্তর ক'],
+                ['key' => 'খ', 'marks' => 2, 'question' => 'ব্যাখ্যা করো।', 'answer' => null],
+                ['key' => 'গ', 'marks' => 3, 'question' => 'প্রয়োগ দেখাও।', 'answer' => null],
+                ['key' => 'ঘ', 'marks' => 4, 'question' => 'মূল্যায়ন করো।', 'answer' => null],
+            ],
+            'correct_option' => 'CQ',
+            'marks' => 10.00,
+            'status' => 'active',
+            'is_public_to_all' => true,
+        ]);
+
+        // 1. When type=cq is active: subjects only show Economics (count=1), NOT Physics; exams only show SSC-ECO-CQ
+        $resCq = $this->actingAs($student, 'web')
+            ->get('/question-bank?sector=ssc&type=cq');
+        $resCq->assertStatus(200);
+        $propsCq = $resCq->viewData('page')['props'];
+        $this->assertCount(1, $propsCq['subjects']);
+        $this->assertEquals($economics->id, $propsCq['subjects'][0]['id']);
+        $this->assertEquals(1, $propsCq['subjects'][0]['questions_count']);
+        $this->assertCount(1, $propsCq['exams']);
+        $this->assertEquals('SSC-ECO-CQ', $propsCq['exams'][0]['origin_tag']);
+
+        // 2. When subject=Economics (without type): typeCounts show mcq=1, cq=1; exams only show Economics exams (2, not Physics)
+        $resEco = $this->actingAs($student, 'web')
+            ->get('/question-bank?sector=ssc&subject_id=' . $economics->id);
+        $resEco->assertStatus(200);
+        $propsEco = $resEco->viewData('page')['props'];
+        $this->assertEquals(['mcq' => 1, 'cq' => 1], $propsEco['typeCounts']);
+        $this->assertTrue($propsEco['hasCqInSector']);
+        $this->assertCount(2, $propsEco['exams']);
+
+        // 3. Passing an incompatible origin_tag (SSC-PHY-MCQ) while switching to subject=Economics drops stale origin_tag
+        $resSwitched = $this->actingAs($student, 'web')
+            ->get('/question-bank?sector=ssc&subject_id=' . $economics->id . '&origin_tag=SSC-PHY-MCQ');
+        $resSwitched->assertStatus(200);
+        $propsSwitched = $resSwitched->viewData('page')['props'];
+        $this->assertNull($propsSwitched['filters']['origin_tag']);
+        $this->assertEquals(2, $propsSwitched['questions']['total']);
+    }
 }

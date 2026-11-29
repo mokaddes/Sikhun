@@ -80,6 +80,20 @@ class PagePilotSocialService
         }
     }
 
+    protected function isFacebookImageUrl(?string $url): bool
+    {
+        if (! $url) {
+            return false;
+        }
+
+        $path = strtolower((string) parse_url($url, PHP_URL_PATH));
+        if ($path === '') {
+            return false;
+        }
+
+        return (bool) preg_match('/\.(jpe?g|png|gif|webp|tiff?|heif)$/i', $path);
+    }
+
     public function publishAdmissionNotice(AdmissionNotice $notice): array
     {
         $imageUrl = $notice->featured_image_url ?: $notice->notice_image_url;
@@ -89,8 +103,8 @@ class PagePilotSocialService
                 : asset('storage/' . $notice->featured_image);
         }
 
-        // If no image is available, generate an SVG / photo card
-        if (! $imageUrl) {
+        // If no Facebook-compatible image is available (e.g. PDF notice), generate a PNG social card
+        if (! $this->isFacebookImageUrl($imageUrl)) {
             $imageUrl = $this->cardGenerator->generateAdmissionCard($notice);
         }
 
@@ -115,8 +129,8 @@ class PagePilotSocialService
             ? (str_starts_with($job->image_url, 'http') ? $job->image_url : asset('storage/' . $job->image_url))
             : null;
 
-        // If no image is available, generate an SVG / photo card
-        if (! $imageUrl) {
+        // Teletalk & BPSC store circular PDFs in image_url; Facebook /photos requires JPG/PNG/GIF/WebP
+        if (! $this->isFacebookImageUrl($imageUrl)) {
             $imageUrl = $this->cardGenerator->generateJobCard($job);
         }
 
@@ -139,8 +153,8 @@ class PagePilotSocialService
     {
         $imageUrl = $post->featured_image_url;
 
-        // If no image is available, generate an SVG / photo card
-        if (! $imageUrl) {
+        // If no Facebook-compatible image is available, generate a PNG social card
+        if (! $this->isFacebookImageUrl($imageUrl)) {
             $imageUrl = $this->cardGenerator->generateBlogCard($post);
         }
 

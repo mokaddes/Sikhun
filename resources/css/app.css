@@ -498,3 +498,135 @@ html[lang="bn"] [class*="eyebrow"],
     }
     .nav-link:hover { background: var(--surface2); color: var(--text); }
 }
+
+/* ---------------- CSS-driven icon tokens & engine ---------------- */
+@property --icon-start {
+    syntax: "*";
+    inherits: false;
+}
+
+:root {
+    --icon-whatsapp: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor'%3E%3Cpath d='M12.04 2a9.9 9.9 0 0 0-8.52 14.95L2.4 21.6l4.78-1.1a9.9 9.9 0 1 0 4.86-18.5Zm5.8 14.02c-.24.68-1.42 1.3-1.96 1.38-.52.08-1.18.11-1.9-.12-.44-.14-1-.33-1.72-.64-3.02-1.3-5-4.35-5.15-4.55-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.06-2.52.28-.3.61-.38.81-.38h.58c.19 0 .44-.07.69.52.25.6.86 2.09.94 2.24.08.15.13.33.03.53-.1.2-.15.33-.3.51-.15.18-.32.4-.45.54-.15.15-.31.32-.13.62.18.3.79 1.3 1.7 2.11 1.17 1.04 2.15 1.36 2.46 1.51.3.15.48.13.66-.08.18-.2.76-.88.96-1.18.2-.3.41-.25.68-.15.28.1 1.76.83 2.06.98.3.15.5.23.58.35.08.13.08.73-.16 1.41Z'/%3E%3C/svg%3E");
+    --icon-email: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor'%3E%3Cpath d='M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm0 4.24-7.4 4.63a1.1 1.1 0 0 1-1.2 0L4 8.24V6l8 5 8-5v2.24Z'/%3E%3C/svg%3E");
+    --icon-facebook: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor'%3E%3Cpath d='M22 12.06C22 6.5 17.52 2 12 2S2 6.5 2 12.06c0 5.02 3.66 9.18 8.44 9.94v-7.03H7.9v-2.91h2.54V9.85c0-2.52 1.49-3.91 3.78-3.91 1.1 0 2.24.2 2.24.2v2.47h-1.26c-1.24 0-1.63.77-1.63 1.57v1.88h2.78l-.44 2.91h-2.34V22c4.78-.76 8.44-4.92 8.44-9.94Z'/%3E%3C/svg%3E");
+    --icon-youtube: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor'%3E%3Cpath d='M21.58 7.19a2.5 2.5 0 0 0-1.76-1.77C18.25 5 12 5 12 5s-6.25 0-7.82.42A2.5 2.5 0 0 0 2.42 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .42 4.81 2.5 2.5 0 0 0 1.76 1.77C5.75 19 12 19 12 19s6.25 0 7.82-.42a2.5 2.5 0 0 0 1.76-1.77A26 26 0 0 0 22 12a26 26 0 0 0-.42-4.81ZM10 15V9l5.2 3-5.2 3Z'/%3E%3C/svg%3E");
+}
+
+.icon:empty {
+    --icon-start: var(--icon);
+}
+
+/* Fallback for browsers without Container Style Queries */
+:where(.icon-start, .icon:empty)::before {
+    content: image-set(linear-gradient(transparent 0 100%), var(--icon-start)) / var(--icon-style-alt, "");
+    display: inline-block;
+    width: var(--icon-style-size, 1em);
+    height: var(--icon-style-size, 1em);
+    background-color: var(--icon-style-color, currentColor);
+    mask: var(--icon-start) no-repeat center / contain;
+    vertical-align: calc(0.5cap - var(--icon-style-size, 1em) / 2 + var(--icon-style-voffset, -0.02em));
+    flex: none;
+    pointer-events: none;
+    forced-color-adjust: none;
+}
+
+:where(.icon-start)::before {
+    --icon-start: inherit;
+}
+
+:where(.icon:empty)::before {
+    --icon-start: var(--icon);
+}
+
+:where(.icon-start:not(.icon, :empty))::before {
+    margin-inline-end: var(--icon-style-spacing, 0.3em);
+}
+
+@container style(--icon-start) {
+    ::before {
+        --icon-start: inherit;
+        content: "" / var(--icon-style-alt, "");
+        display: inline-block;
+        width: var(--icon-style-size, 1em);
+        height: var(--icon-style-size, 1em);
+        background-color: var(--icon-style-color, currentColor);
+        mask: var(--icon-start) no-repeat center / contain;
+        vertical-align: calc(0.5cap - var(--icon-style-size, 1em) / 2 + var(--icon-style-voffset, -0.02em));
+        flex: none;
+        pointer-events: none;
+        forced-color-adjust: none;
+    }
+
+    :where(:not(.icon, :empty))::before {
+        margin-inline-end: var(--icon-style-spacing, 0.3em);
+    }
+}
+
+/* Safari workarounds for CSS mask + container style query icon rendering */
+@keyframes webkit-301609 {}
+
+@supports ((-webkit-nbsp-mode: normal) or (-webkit-touch-callout: none) or (font: -apple-system-body)) and (content-visibility: auto) {
+    @layer webkit-301609-fix {
+        ::before, ::after {
+            animation: webkit-301609 0s;
+        }
+    }
+
+    @property --icon-start {
+        syntax: "*";
+        inherits: true;
+    }
+
+    @layer webkit-325900-fix {
+        @container style(--icon-start) {
+            * {
+                --icon-start: initial;
+            }
+        }
+    }
+}
+
+.contact-icon {
+    --icon-style-size: 0.95rem;
+    --icon-style-spacing: 0px;
+}
+
+.contact-icon--whatsapp {
+    --icon-start: var(--icon-whatsapp);
+    --icon: var(--icon-whatsapp);
+    --icon-style-color: #15803d;
+}
+
+.dark .contact-icon--whatsapp {
+    --icon-style-color: #4ade80;
+}
+
+.contact-icon--email {
+    --icon-start: var(--icon-email);
+    --icon: var(--icon-email);
+    --icon-style-color: #ea580c;
+}
+
+.dark .contact-icon--email {
+    --icon-style-color: #fb923c;
+}
+
+.contact-icon--facebook {
+    --icon-start: var(--icon-facebook);
+    --icon: var(--icon-facebook);
+    --icon-style-color: #1877f2;
+}
+
+.dark .contact-icon--facebook {
+    --icon-style-color: #60a5fa;
+}
+
+.contact-icon--youtube {
+    --icon-start: var(--icon-youtube);
+    --icon: var(--icon-youtube);
+    --icon-style-color: #dc2626;
+}
+
+.dark .contact-icon--youtube {
+    --icon-style-color: #f87171;
+}

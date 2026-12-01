@@ -184,13 +184,13 @@ const nav = computed(() => [
                         <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mb-3">{{ locale === 'bn' ? 'যেকোনো সহায়তায় আমাদের সাথে যোগাযোগ করুন।' : 'Questions about learning with Sikhun? Our team is here to help.' }}</p>
                         <ul class="space-y-2 text-xs text-slate-600 dark:text-slate-400 mb-3">
                             <li>
-                                <a :href="contact.whatsappUrl" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors font-medium">
+                                <a :href="contact.whatsappUrl" target="_blank" rel="noopener noreferrer" class="icon-start contact-icon contact-icon--whatsapp inline-flex items-center gap-1.5 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors font-medium">
                                     <span>WhatsApp:</span>
                                     <span dir="ltr">{{ contact.whatsapp }}</span>
                                 </a>
                             </li>
                             <li>
-                                <a :href="`mailto:${contact.email}`" class="inline-flex items-center gap-1.5 hover:text-orange-500 transition-colors font-medium">
+                                <a :href="`mailto:${contact.email}`" class="icon-start contact-icon contact-icon--email inline-flex items-center gap-1.5 hover:text-orange-500 transition-colors font-medium">
                                     <span>Email:</span>
                                     <span>{{ contact.email }}</span>
                                 </a>
@@ -202,7 +202,7 @@ const nav = computed(() => [
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 aria-label="Facebook Page"
-                                class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                                class="icon-start contact-icon contact-icon--facebook inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
                             >
                                 <span>Facebook</span>
                             </a>
@@ -211,7 +211,7 @@ const nav = computed(() => [
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 aria-label="YouTube Channel"
-                                class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-red-500 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                                class="icon-start contact-icon contact-icon--youtube inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-red-500 hover:text-red-600 dark:hover:text-red-400 transition-colors"
                             >
                                 <span>YouTube</span>
                             </a>

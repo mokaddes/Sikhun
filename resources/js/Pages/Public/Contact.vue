@@ -48,12 +48,19 @@ function submit() {
                                 :rel="item.external ? 'noopener noreferrer' : undefined"
                                 class="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-3 transition hover:border-[var(--primary)]"
                             >
-                                <div class="min-w-0">
-                                    <div class="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                                        {{ item.label }}
-                                    </div>
-                                    <div class="text-sm font-semibold text-[var(--text)] truncate" :dir="item.key === 'whatsapp' ? 'ltr' : undefined">
-                                        {{ item.value }}
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <span
+                                        :class="['icon contact-icon shrink-0 flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)]', `contact-icon--${item.key}`]"
+                                        style="--icon-style-size: 1.125rem;"
+                                        aria-hidden="true"
+                                    ></span>
+                                    <div class="min-w-0">
+                                        <div class="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                            {{ item.label }}
+                                        </div>
+                                        <div class="text-sm font-semibold text-[var(--text)] truncate" :dir="item.key === 'whatsapp' ? 'ltr' : undefined">
+                                            {{ item.value }}
+                                        </div>
                                     </div>
                                 </div>
                                 <span class="text-xs font-bold text-[var(--primary)] shrink-0">→</span>

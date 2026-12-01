@@ -170,9 +170,10 @@ class SupportBotService
                 $lines[] = 'Tagline: '.$settings['site_tagline'];
             }
 
-            if (! empty($settings['site_email'])) {
-                $lines[] = 'Support email: '.$settings['site_email'];
-            }
+            $lines[] = 'Support email: '.($settings['site_email'] ?: 'info@sikhun.com');
+            $lines[] = 'WhatsApp: '.($settings['site_whatsapp'] ?: ($settings['site_phone'] ?: '+8801521478130'));
+            $lines[] = 'Facebook page: '.($settings['social_facebook'] ?: 'https://www.facebook.com/sikhun.page');
+            $lines[] = 'YouTube channel: '.($settings['social_youtube'] ?: 'https://www.youtube.com/channel/UCH9OZfiw80Ex6CSJhIOeGqQ');
 
             if (! empty($settings['site_phone'])) {
                 $lines[] = 'Support phone: '.$settings['site_phone'];

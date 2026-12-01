@@ -46,8 +46,11 @@ const form = useForm({
     site_name_bn: props.settings.site_name_bn ?? 'শিখুন',
     site_tagline: props.settings.site_tagline ?? 'YOUR AI STUDY DESK',
     site_tagline_bn: props.settings.site_tagline_bn ?? 'আপনার এআই পড়ার টেবিল',
-    site_email: props.settings.site_email ?? '',
-    site_phone: props.settings.site_phone ?? '',
+    site_email: props.settings.site_email ?? 'info@sikhun.com',
+    site_phone: props.settings.site_phone ?? '+8801521478130',
+    site_whatsapp: props.settings.site_whatsapp ?? '+8801521478130',
+    social_facebook: props.settings.social_facebook ?? 'https://www.facebook.com/sikhun.page',
+    social_youtube: props.settings.social_youtube ?? 'https://www.youtube.com/channel/UCH9OZfiw80Ex6CSJhIOeGqQ',
     site_logo: null,
     site_favicon: null,
     seo_image: null,
@@ -276,7 +279,7 @@ function submit() {
                                 type="email"
                                 required
                                 class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-2.5 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
-                                placeholder="support@sikhun.com"
+                                placeholder="info@sikhun.com"
                             />
                         </div>
 
@@ -289,7 +292,46 @@ function submit() {
                                 v-model="form.site_phone"
                                 type="text"
                                 class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-2.5 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
-                                placeholder="+880 1700-000000"
+                                placeholder="+8801521478130"
+                            />
+                        </div>
+
+                        <!-- WhatsApp Number -->
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                                {{ locale === 'bn' ? 'হোয়াটসঅ্যাপ নম্বর' : 'WhatsApp Number' }}
+                            </label>
+                            <input
+                                v-model="form.site_whatsapp"
+                                type="text"
+                                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-2.5 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                                placeholder="+8801521478130"
+                            />
+                        </div>
+
+                        <!-- Facebook Page URL -->
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                                {{ locale === 'bn' ? 'ফেসবুক পেজ লিংক' : 'Facebook Page URL' }}
+                            </label>
+                            <input
+                                v-model="form.social_facebook"
+                                type="url"
+                                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-2.5 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                                placeholder="https://www.facebook.com/sikhun.page"
+                            />
+                        </div>
+
+                        <!-- YouTube Channel URL -->
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                                {{ locale === 'bn' ? 'ইউটিউব চ্যানেল লিংক' : 'YouTube Channel URL' }}
+                            </label>
+                            <input
+                                v-model="form.social_youtube"
+                                type="url"
+                                class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 py-2.5 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                                placeholder="https://www.youtube.com/channel/UCH9OZfiw80Ex6CSJhIOeGqQ"
                             />
                         </div>
                     </div>

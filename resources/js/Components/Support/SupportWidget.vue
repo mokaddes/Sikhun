@@ -2,8 +2,10 @@
 import { ref, computed, nextTick } from 'vue';
 import axios from 'axios';
 import { useI18n } from '@/i18n';
+import { useContactChannels } from '@/composables/useContactChannels';
 
 const { t, locale } = useI18n();
+const { contact } = useContactChannels();
 const open = ref(false);
 const loaded = ref(false);
 const messages = ref([]);
@@ -124,6 +126,14 @@ const quickGuides = computed(() => {
             answer: bn
                 ? `হ্যালো! আপনি নিজের যেকোনো PDF বই বা ক্লাস নোট আপলোড করে AI-এর সাথে পড়তে পারবেন:\n\n1. লগইন করে [My Books](/my-books) পেজে যান।\n2. **Upload PDF** বাটনে ক্লিক করে আপনার ফাইল আপলোড করুন।\n3. আমাদের সিস্টেম অটোমেটিক OCR করে বইটি তৈরি করে দেবে—এরপর আপনি সরাসরি পেজ পড়ে AI চ্যাট ও পরীক্ষা দিতে পারবেন।`
                 : `Hello! You can upload your own PDF notes or books to study with AI:\n\n1. Log in and go to [My Books](/my-books).\n2. Click **Upload PDF** and select your study file.\n3. Our system automatically processes your PDF so you can read it online, chat with AI page-by-page, and generate quizzes.`,
+        },
+        {
+            id: 'contact_info',
+            label: bn ? '📞 যোগাযোগ' : '📞 Contact Us',
+            question: bn ? 'সাপোর্ট টিমের সাথে যোগাযোগ করব কীভাবে?' : 'How can I contact the Sikhun support team?',
+            answer: bn
+                ? `আমাদের সাথে সরাসরি যোগাযোগ করতে পারেন:\n\n- **WhatsApp:** ${contact.value.whatsapp} ([মেসেজ দিন](${contact.value.whatsappUrl}))\n- **Email:** ${contact.value.email}\n- **Facebook:** [Sikhun Page](${contact.value.facebookUrl})\n- **YouTube:** [Sikhun YouTube](${contact.value.youtubeUrl})\n- **ফর্ম:** [যোগাযোগ পেজ](/contact)`
+                : `You can reach our team directly via:\n\n- **WhatsApp:** ${contact.value.whatsapp} ([Chat on WhatsApp](${contact.value.whatsappUrl}))\n- **Email:** ${contact.value.email}\n- **Facebook:** [Sikhun Page](${contact.value.facebookUrl})\n- **YouTube:** [Sikhun YouTube](${contact.value.youtubeUrl})\n- **Web Form:** [Contact Page](/contact)`,
         },
     ];
 });

@@ -12,8 +12,11 @@ class SiteSettingSeeder extends Seeder
         $settings = [
             'site_name' => 'Sikhun.com',
             'site_tagline' => 'বাংলাদেশের প্রথম AI-চালিত শিক্ষা প্ল্যাটফর্ম',
-            'site_email' => 'support@sikhun.com',
-            'site_phone' => '+880 1XXXXXXXXX',
+            'site_email' => 'info@sikhun.com',
+            'site_phone' => '+8801521478130',
+            'site_whatsapp' => '+8801521478130',
+            'social_facebook' => 'https://www.facebook.com/sikhun.page',
+            'social_youtube' => 'https://www.youtube.com/channel/UCH9OZfiw80Ex6CSJhIOeGqQ',
             'site_logo' => null,
             'site_favicon' => null,
             'seo_image' => null,

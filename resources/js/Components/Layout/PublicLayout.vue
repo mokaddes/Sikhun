@@ -6,8 +6,10 @@ import ThemeToggle from '@/Components/UI/ThemeToggle.vue';
 import LanguageSwitcher from '@/Components/UI/LanguageSwitcher.vue';
 import SupportWidget from '@/Components/Support/SupportWidget.vue';
 import BrandLogo from '@/Components/BrandLogo.vue';
+import { useContactChannels } from '@/composables/useContactChannels';
 
 const { t, locale } = useI18n();
+const { contact } = useContactChannels();
 const page = usePage();
 const mobileOpen = ref(false);
 const display = ref({ text: 1, buttons: 1 });
@@ -180,6 +182,40 @@ const nav = computed(() => [
                     <div>
                         <div class="font-bold text-xs uppercase tracking-wider text-slate-900 dark:text-white mb-3">{{ locale === 'bn' ? 'যোগাযোগ' : 'Contact' }}</div>
                         <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mb-3">{{ locale === 'bn' ? 'যেকোনো সহায়তায় আমাদের সাথে যোগাযোগ করুন।' : 'Questions about learning with Sikhun? Our team is here to help.' }}</p>
+                        <ul class="space-y-2 text-xs text-slate-600 dark:text-slate-400 mb-3">
+                            <li>
+                                <a :href="contact.whatsappUrl" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors font-medium">
+                                    <span>WhatsApp:</span>
+                                    <span dir="ltr">{{ contact.whatsapp }}</span>
+                                </a>
+                            </li>
+                            <li>
+                                <a :href="`mailto:${contact.email}`" class="inline-flex items-center gap-1.5 hover:text-orange-500 transition-colors font-medium">
+                                    <span>Email:</span>
+                                    <span>{{ contact.email }}</span>
+                                </a>
+                            </li>
+                        </ul>
+                        <div class="flex flex-wrap items-center gap-2 mb-3">
+                            <a
+                                :href="contact.facebookUrl"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label="Facebook Page"
+                                class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                            >
+                                <span>Facebook</span>
+                            </a>
+                            <a
+                                :href="contact.youtubeUrl"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label="YouTube Channel"
+                                class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-red-500 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                            >
+                                <span>YouTube</span>
+                            </a>
+                        </div>
                         <Link href="/contact" class="inline-flex items-center gap-1.5 text-xs font-bold text-orange-600 dark:text-orange-400 hover:underline">
                             <span>{{ locale === 'bn' ? 'যোগাযোগ পেজ' : 'Contact our team' }}</span>
                             <span>→</span>

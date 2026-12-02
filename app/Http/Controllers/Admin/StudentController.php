@@ -7,13 +7,16 @@ use App\Http\Requests\Admin\AssignSubscriptionRequest;
 use App\Http\Requests\Admin\GrantAccessRequest;
 use App\Http\Requests\Admin\WalletAdjustRequest;
 use App\Mail\AdminStudentActionMail;
+use App\Models\AiLog;
 use App\Models\Book;
 use App\Models\BookShelf;
 use App\Models\Coupon;
 use App\Models\MyBook;
 use App\Models\Plan;
+use App\Models\ReadingSession;
 use App\Models\Student;
 use App\Services\AccessGrantService;
+use App\Services\Ai\AiCostGovernanceService;
 use App\Services\NotificationService;
 use App\Services\SubscriptionService;
 use App\Services\WalletService;
@@ -21,6 +24,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -56,7 +60,7 @@ class StudentController extends Controller
         ]);
     }
 
-    public function show(Student $student, AccessGrantService $grants): Response
+    public function show(Student $student, AccessGrantService $grants, AiCostGovernanceService $costGovernance): Response
     {
         $student->load([
             'activeSubscription.plan',
@@ -78,7 +82,324 @@ class StudentController extends Controller
             'plans' => Plan::where('is_active', true)->get(['id', 'name', 'price_monthly']),
             'allBooks' => Book::orderBy('title')->get(['id', 'title', 'slug', 'price']),
             'access' => $grants->accessSummary($student),
+            'planUsage' => $this->buildPlanUsageSummary($student, $grants, $costGovernance),
+            'activityHistory' => $this->buildActivityHistory($student),
         ]);
+    }
+
+    /**
+     * Collect recent student activity logs across exams, flashcards, AI chats,
+     * AI API logs, essay submissions, and reading sessions.
+     */
+    private function buildActivityHistory(Student $student): array
+    {
+        $examsCount = $student->examSessions()->count();
+        $flashcardsCount = $student->flashcardSets()->count();
+        $chatsCount = $student->aiSessions()->count();
+        $aiLogsCount = AiLog::where('student_id', $student->id)->count();
+        $essaysCount = $student->essaySubmissions()->count();
+        $readingCount = ReadingSession::where('student_id', $student->id)->count();
+
+        $exams = $student->examSessions()
+            ->with('book:id,title')
+            ->latest()
+            ->limit(30)
+            ->get()
+            ->map(fn ($e) => [
+                'id' => $e->id,
+                'title' => $e->display_title,
+                'source_type' => $e->source_type,
+                'mode' => $e->mode,
+                'status' => $e->status,
+                'score' => $e->score,
+                'total' => $e->total ?? (is_array($e->questions) ? count($e->questions) : 0),
+                'percentage' => $e->percentage !== null ? (float) $e->percentage : null,
+                'time_taken_seconds' => $e->time_taken_seconds,
+                'created_at' => $e->created_at?->toIso8601String(),
+                'completed_at' => $e->completed_at?->toIso8601String(),
+            ])
+            ->values();
+
+        $flashcards = $student->flashcardSets()
+            ->withCount('flashcards')
+            ->latest()
+            ->limit(30)
+            ->get()
+            ->map(fn ($f) => [
+                'id' => $f->id,
+                'title' => $f->title ?: "Flashcard Set #{$f->id}",
+                'source_label' => $f->source_label,
+                'cards_count' => (int) $f->flashcards_count,
+                'generation_status' => $f->generation_status ?? 'ready',
+                'is_public' => (bool) $f->is_public,
+                'created_at' => $f->created_at?->toIso8601String(),
+            ])
+            ->values();
+
+        $chats = $student->aiSessions()
+            ->with(['book:id,title', 'myBook:id,title'])
+            ->latest('updated_at')
+            ->limit(30)
+            ->get()
+            ->map(function ($c) {
+                $messages = is_array($c->messages) ? $c->messages : [];
+                $recentMessages = collect($messages)
+                    ->slice(-4)
+                    ->map(fn ($m) => [
+                        'role' => is_array($m) ? ($m['role'] ?? 'user') : 'user',
+                        'content' => Str::limit(
+                            is_array($m) ? (string) ($m['content'] ?? $m['text'] ?? '') : (string) $m,
+                            220
+                        ),
+                    ])
+                    ->values();
+
+                return [
+                    'id' => $c->id,
+                    'title' => $c->title ?: ($c->book?->title ?? $c->myBook?->title ?? "AI Chat #{$c->id}"),
+                    'source_type' => $c->source_type,
+                    'source_name' => $c->book?->title ?? $c->myBook?->title,
+                    'message_count' => count($messages),
+                    'tokens_used' => (int) ($c->tokens_used ?? 0),
+                    'recent_messages' => $recentMessages,
+                    'created_at' => $c->created_at?->toIso8601String(),
+                    'updated_at' => $c->updated_at?->toIso8601String(),
+                ];
+            })
+            ->values();
+
+        $aiLogs = AiLog::query()
+            ->where('student_id', $student->id)
+            ->latest()
+            ->limit(40)
+            ->get([
+                'id', 'use_case', 'provider_name', 'model_name', 'status',
+                'error_message', 'input_tokens', 'output_tokens', 'total_tokens',
+                'cost', 'latency_ms', 'prompt', 'created_at',
+            ])
+            ->map(fn ($l) => [
+                'id' => $l->id,
+                'use_case' => $l->use_case ?: 'general',
+                'provider_name' => $l->provider_name,
+                'model_name' => $l->model_name,
+                'status' => $l->status,
+                'error_message' => $l->error_message ? Str::limit($l->error_message, 180) : null,
+                'total_tokens' => (int) ($l->total_tokens ?? 0),
+                'cost' => (float) ($l->cost ?? 0),
+                'latency_ms' => $l->latency_ms,
+                'prompt_preview' => $l->prompt ? Str::limit((string) $l->prompt, 240) : null,
+                'created_at' => $l->created_at?->toIso8601String(),
+            ])
+            ->values();
+
+        $essays = $student->essaySubmissions()
+            ->latest()
+            ->limit(20)
+            ->get()
+            ->map(fn ($e) => [
+                'id' => $e->id,
+                'grading_type' => $e->grading_type ?: 'essay',
+                'status' => $e->status,
+                'score' => is_array($e->result) ? ($e->result['score'] ?? $e->result['band'] ?? $e->result['overall_score'] ?? null) : null,
+                'excerpt' => Str::limit((string) $e->essay_text, 140),
+                'created_at' => $e->created_at?->toIso8601String(),
+            ])
+            ->values();
+
+        $readingSessions = ReadingSession::query()
+            ->where('student_id', $student->id)
+            ->with('book:id,title')
+            ->latest('last_activity_at')
+            ->limit(20)
+            ->get()
+            ->map(fn ($r) => [
+                'id' => $r->id,
+                'book_title' => $r->book?->title ?? "Book #{$r->book_id}",
+                'pages_read' => (int) ($r->pages_read ?? 0),
+                'last_page' => (int) ($r->last_page ?? 0),
+                'duration_seconds' => (int) ($r->duration_seconds ?? 0),
+                'last_activity_at' => ($r->last_activity_at ?? $r->created_at)?->toIso8601String(),
+            ])
+            ->values();
+
+        return [
+            'counts' => [
+                'exams' => $examsCount,
+                'flashcards' => $flashcardsCount,
+                'chats' => $chatsCount,
+                'ai_logs' => $aiLogsCount,
+                'essays' => $essaysCount,
+                'reading_sessions' => $readingCount,
+                'total' => $examsCount + $flashcardsCount + $chatsCount + $aiLogsCount + $essaysCount + $readingCount,
+            ],
+            'exams' => $exams,
+            'flashcards' => $flashcards,
+            'chats' => $chats,
+            'ai_logs' => $aiLogs,
+            'essays' => $essays,
+            'reading_sessions' => $readingSessions,
+        ];
+    }
+
+    /**
+     * Build a complete breakdown of the student's current plan, quota limits,
+     * and remaining counts for the admin student detail screen.
+     */
+    private function buildPlanUsageSummary(
+        Student $student,
+        AccessGrantService $grants,
+        AiCostGovernanceService $costGovernance
+    ): array {
+        $sub = $student->activeSubscription;
+        $hasActiveSub = $sub !== null && $sub->expires_at !== null && $sub->expires_at->isFuture();
+        $plan = $hasActiveSub ? $sub->plan : null;
+        $hasGrant = $grants->hasActiveAccess($student);
+        $inTrial = $student->isInTrial();
+
+        $trialLimit = (int) (Plan::where('is_active', true)->max('trial_ai_minutes') ?: 10);
+        $freePlanExists = Plan::where('is_free', true)->exists();
+        $trialPoolAvailable = $inTrial || ! $freePlanExists;
+
+        // 1. AI Chat Minutes
+        if ($hasActiveSub) {
+            $chatRemaining = max(0, (int) $sub->ai_chat_minutes_remaining);
+            $chatLimit = max((int) ($plan?->ai_chat_minutes ?? 0), $chatRemaining);
+            $chatUsed = max(0, $chatLimit - $chatRemaining);
+        } else {
+            $chatLimit = $trialPoolAvailable ? $trialLimit : 0;
+            $chatUsed = max(0, (int) $student->ai_trial_minutes_used);
+            $chatRemaining = $trialPoolAvailable ? max(0, $chatLimit - $chatUsed) : 0;
+        }
+
+        // 2. AI Exam Count
+        if ($hasActiveSub) {
+            $examRemaining = max(0, (int) $sub->ai_exam_count_remaining);
+            $examLimit = max((int) ($plan?->ai_exam_count ?? 0), $examRemaining);
+            $examUsed = max(0, $examLimit - $examRemaining);
+        } else {
+            $examLimit = $trialPoolAvailable ? $trialLimit : 0;
+            $examUsed = max(0, (int) $student->ai_trial_minutes_used);
+            $examRemaining = $trialPoolAvailable ? max(0, $examLimit - $examUsed) : 0;
+        }
+
+        // 3. AI Vision / Image Questions
+        if ($hasActiveSub) {
+            $visionRemaining = max(0, (int) $sub->ai_vision_remaining);
+            $visionLimit = max((int) ($plan?->ai_vision_limit ?? 0), $visionRemaining);
+            $visionUsed = max(0, $visionLimit - $visionRemaining);
+        } else {
+            $visionLimit = $inTrial ? 10 : 3;
+            $visionUsed = max(0, (int) $student->ai_trial_vision_used);
+            $visionRemaining = max(0, $visionLimit - $visionUsed);
+        }
+
+        // 4. Uploaded Book Slots (concurrent personal PDFs)
+        $uploadSlotLimit = $student->maxUploadBookSlots();
+        $uploadSlotUsed = $student->myBooks->count();
+        $uploadSlotRemaining = max(0, $uploadSlotLimit - $uploadSlotUsed);
+
+        // 5. Monthly Book Re-uploads
+        if ($hasActiveSub) {
+            $reuploadRemaining = max(0, (int) $sub->monthly_reuploads_remaining);
+            $reuploadLimit = max((int) ($plan?->monthly_reupload_limit ?? 0), $reuploadRemaining);
+            $reuploadUsed = max(0, $reuploadLimit - $reuploadRemaining);
+        } else {
+            $reuploadLimit = 2;
+            $currentMonth = now()->format('Y-m');
+            $reuploadUsed = $student->trial_reuploads_month === $currentMonth
+                ? max(0, (int) $student->trial_reuploads_count)
+                : 0;
+            $reuploadRemaining = max(0, $reuploadLimit - $reuploadUsed);
+        }
+
+        // 6. Monthly AI Cost Governance (USD)
+        $spentUsd = round($costGovernance->monthlySpendUsd($student), 4);
+        $limitUsd = $costGovernance->monthlyLimitUsd($student);
+        $remainingUsd = $limitUsd !== null ? round(max(0, $limitUsd - $spentUsd), 4) : null;
+
+        $status = $hasActiveSub
+            ? 'active'
+            : ($hasGrant ? 'grant' : ($inTrial ? 'trial' : 'none'));
+
+        $planName = $hasActiveSub
+            ? ($plan?->name ?? 'Active Plan')
+            : ($inTrial ? 'Free Trial' : 'Free (No Active Plan)');
+
+        return [
+            'plan_name' => $planName,
+            'plan_slug' => $plan?->slug,
+            'is_free' => $hasActiveSub ? (bool) ($plan?->is_free ?? false) : true,
+            'price_monthly' => $hasActiveSub ? (float) ($plan?->price_monthly ?? 0) : 0.0,
+            'status' => $status,
+            'has_active_subscription' => $hasActiveSub,
+            'has_access_grant' => $hasGrant,
+            'started_at' => $hasActiveSub ? $sub->started_at?->toIso8601String() : null,
+            'expires_at' => $hasActiveSub
+                ? $sub->expires_at?->toIso8601String()
+                : ($inTrial ? ($student->trial_ends_at ?? $student->created_at?->copy()->addDays(7))?->toIso8601String() : null),
+            'days_remaining' => $hasActiveSub
+                ? (int) max(0, ceil(now()->floatDiffInDays($sub->expires_at, false)))
+                : ($inTrial ? $student->trialDaysRemaining() : 0),
+            'ai_explain_enabled' => $student->canUseAiExplain() || $hasGrant,
+            'ai_explanation_limit' => (int) ($plan?->ai_explanation_count ?? 0),
+            'monthly_ai_cost' => [
+                'spent_usd' => $spentUsd,
+                'limit_usd' => $limitUsd !== null ? round($limitUsd, 4) : null,
+                'remaining_usd' => $remainingUsd,
+            ],
+            'quotas' => [
+                [
+                    'key' => 'ai_chat_minutes',
+                    'label' => 'AI Chat Minutes',
+                    'limit' => $chatLimit,
+                    'used' => $chatUsed,
+                    'remaining' => $chatRemaining,
+                    'unit' => 'mins',
+                    'unlimited_via_grant' => $hasGrant,
+                    'note' => ! $hasActiveSub && $trialPoolAvailable ? 'Trial pool' : null,
+                ],
+                [
+                    'key' => 'ai_exam_count',
+                    'label' => 'AI Exams',
+                    'limit' => $examLimit,
+                    'used' => $examUsed,
+                    'remaining' => $examRemaining,
+                    'unit' => $hasActiveSub ? 'exams' : 'trial mins',
+                    'unlimited_via_grant' => $hasGrant,
+                    'note' => ! $hasActiveSub && $trialPoolAvailable ? 'Shared with trial AI pool' : null,
+                ],
+                [
+                    'key' => 'ai_vision',
+                    'label' => 'AI Vision (Image Q&A)',
+                    'limit' => $visionLimit,
+                    'used' => $visionUsed,
+                    'remaining' => $visionRemaining,
+                    'unit' => 'images',
+                    'unlimited_via_grant' => $hasGrant,
+                    'note' => ! $hasActiveSub ? ($inTrial ? 'Trial limit' : 'Free limit') : null,
+                ],
+                [
+                    'key' => 'upload_book_slots',
+                    'label' => 'Uploaded Book Slots',
+                    'limit' => $uploadSlotLimit,
+                    'used' => $uploadSlotUsed,
+                    'remaining' => $uploadSlotRemaining,
+                    'unit' => 'books',
+                    'unlimited_via_grant' => false,
+                    'note' => $hasGrant ? 'Expanded to 50 via Access Grant' : 'Concurrent personal PDFs',
+                ],
+                [
+                    'key' => 'monthly_reuploads',
+                    'label' => 'Monthly Book Re-uploads',
+                    'limit' => $reuploadLimit,
+                    'used' => $reuploadUsed,
+                    'remaining' => $reuploadRemaining,
+                    'unit' => '/mo',
+                    'unlimited_via_grant' => $hasGrant,
+                    'note' => ! $hasActiveSub ? 'Resets monthly' : null,
+                ],
+            ],
+        ];
     }
 
     public function update(Request $request, Student $student): RedirectResponse

@@ -56,6 +56,18 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    loggedStudents: {
+        type: Array,
+        default: () => [],
+    },
+    topUserCosts: {
+        type: Array,
+        default: () => [],
+    },
+    selectedUserCost: {
+        type: Object,
+        default: null,
+    },
 });
 
 const { t, locale } = useI18n();
@@ -64,19 +76,23 @@ const { t, locale } = useI18n();
 const search = ref(props.filters.search ?? '');
 const useCase = ref(props.filters.use_case ?? '');
 const userType = ref(props.filters.user_type ?? '');
+const studentId = ref(props.filters.student_id ? String(props.filters.student_id) : '');
+const adminId = ref(props.filters.admin_id ? String(props.filters.admin_id) : '');
 const providerId = ref(props.filters.provider_id ?? '');
 const status = ref(props.filters.status ?? '');
 const dateFrom = ref(props.filters.date_from ?? '');
 const dateTo = ref(props.filters.date_to ?? '');
 
 let debounceTimer = null;
-function applyFilters() {
+function applyFilters(immediate = false) {
     clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
+    const run = () => {
         router.get('/admin/ai-logs', {
             search: search.value || undefined,
             use_case: useCase.value || undefined,
             user_type: userType.value || undefined,
+            student_id: studentId.value || undefined,
+            admin_id: adminId.value || undefined,
             provider_id: providerId.value || undefined,
             status: status.value || undefined,
             date_from: dateFrom.value || undefined,
@@ -86,17 +102,51 @@ function applyFilters() {
             replace: true,
             preserveScroll: true,
         });
-    }, 300);
+    };
+    if (immediate) {
+        run();
+    } else {
+        debounceTimer = setTimeout(run, 300);
+    }
 }
 
-watch([search, useCase, userType, providerId, status, dateFrom, dateTo], () => {
+watch([search, useCase, userType, studentId, adminId, providerId, status, dateFrom, dateTo], () => {
     applyFilters();
 });
+
+function selectStudentCost(id) {
+    adminId.value = '';
+    studentId.value = id ? String(id) : '';
+    applyFilters(true);
+}
+
+function filterByLogUser(log) {
+    if (log.student_id) {
+        adminId.value = '';
+        studentId.value = String(log.student_id);
+        applyFilters(true);
+    } else if (log.admin_id) {
+        studentId.value = '';
+        adminId.value = String(log.admin_id);
+        applyFilters(true);
+    } else if (log.user_email || log.user_name) {
+        search.value = log.user_email || log.user_name;
+        applyFilters(true);
+    }
+}
+
+function clearSelectedUser() {
+    studentId.value = '';
+    adminId.value = '';
+    applyFilters(true);
+}
 
 function resetFilters() {
     search.value = '';
     useCase.value = '';
     userType.value = '';
+    studentId.value = '';
+    adminId.value = '';
     providerId.value = '';
     status.value = '';
     dateFrom.value = '';
@@ -109,6 +159,8 @@ const hasActiveFilters = computed(() => {
         search.value ||
         useCase.value ||
         userType.value ||
+        studentId.value ||
+        adminId.value ||
         providerId.value ||
         status.value ||
         dateFrom.value ||
@@ -448,23 +500,43 @@ function submitClearLogs() {
                 </div>
             </div>
 
-            <!-- Date Range & Reset Row -->
+            <!-- Specific User, Date Range & Reset Row -->
             <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border)]/60 text-xs">
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-[var(--text-muted)] flex items-center gap-1 font-medium">
-                        <CalendarIcon class="h-3.5 w-3.5" /> Date:
-                    </span>
-                    <input
-                        v-model="dateFrom"
-                        type="date"
-                        class="rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 py-1 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-hidden"
-                    />
-                    <span class="text-[var(--text-muted)]">to</span>
-                    <input
-                        v-model="dateTo"
-                        type="date"
-                        class="rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 py-1 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-hidden"
-                    />
+                <div class="flex flex-wrap items-center gap-3">
+                    <!-- Specific Student Cost Selector -->
+                    <div class="flex items-center gap-2">
+                        <span class="text-[var(--text-muted)] flex items-center gap-1 font-medium">
+                            <UserIcon class="h-3.5 w-3.5" />
+                            {{ locale === 'en' ? 'Student Cost:' : 'শিক্ষার্থী খরচ:' }}
+                        </span>
+                        <select
+                            v-model="studentId"
+                            aria-label="Filter by specific student"
+                            class="max-w-[260px] rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 py-1 text-xs font-medium text-[var(--text)] focus:border-[var(--primary)] focus:outline-hidden"
+                        >
+                            <option value="">{{ locale === 'en' ? 'All Students' : 'সকল শিক্ষার্থী' }}</option>
+                            <option v-for="st in loggedStudents" :key="st.id" :value="String(st.id)">
+                                {{ st.name }} ({{ st.total_calls }} calls · ${{ Number(st.total_cost || 0).toFixed(4) }})
+                            </option>
+                        </select>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-[var(--text-muted)] flex items-center gap-1 font-medium">
+                            <CalendarIcon class="h-3.5 w-3.5" /> Date:
+                        </span>
+                        <input
+                            v-model="dateFrom"
+                            type="date"
+                            class="rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 py-1 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-hidden"
+                        />
+                        <span class="text-[var(--text-muted)]">to</span>
+                        <input
+                            v-model="dateTo"
+                            type="date"
+                            class="rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 py-1 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-hidden"
+                        />
+                    </div>
                 </div>
 
                 <div v-if="hasActiveFilters" class="flex items-center gap-2">
@@ -477,6 +549,90 @@ function submitClearLogs() {
                         {{ locale === 'en' ? 'Reset Filters' : 'ফিল্টার রিসেট করুন' }}
                     </button>
                 </div>
+            </div>
+        </div>
+
+        <!-- Specific User Cost Calculator Card (when a specific student/admin is selected) -->
+        <div
+            v-if="selectedUserCost"
+            class="mb-5 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-500/10 p-4 sm:p-5 shadow-2xs"
+        >
+            <div class="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                            {{ locale === 'en' ? 'Specific User Cost' : 'নির্দিষ্ট ব্যবহারকারীর খরচ' }}
+                        </span>
+                        <h2 class="font-heading text-base font-extrabold text-[var(--text)]">
+                            {{ selectedUserCost.name }}
+                        </h2>
+                        <Link
+                            v-if="selectedUserCost.type === 'student'"
+                            :href="`/admin/students/${selectedUserCost.id}`"
+                            class="text-xs font-semibold text-[var(--primary)] hover:underline"
+                        >
+                            {{ locale === 'en' ? 'View Profile →' : 'প্রোফাইল দেখুন →' }}
+                        </Link>
+                    </div>
+                    <p class="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {{ selectedUserCost.email || '—' }} · {{ selectedUserCost.total_calls }} calls ({{ selectedUserCost.successful_calls }} success, {{ selectedUserCost.failed_calls }} failed) · {{ formatTokens(selectedUserCost.total_tokens) }} tokens · Avg {{ selectedUserCost.avg_cost_per_call_formatted }}/call
+                    </p>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="text-right font-mono">
+                        <div class="text-xl font-black text-emerald-600 dark:text-emerald-400">
+                            {{ selectedUserCost.total_cost_formatted }}
+                        </div>
+                        <div class="text-[11px] font-semibold text-emerald-700/80 dark:text-emerald-400/80">
+                            ~৳{{ Number(selectedUserCost.total_cost_bdt || 0).toLocaleString() }} BDT
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        @click="clearSelectedUser"
+                        class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)]"
+                    >
+                        <XMarkIcon class="h-4 w-4" />
+                    </button>
+                </div>
+            </div>
+
+            <div v-if="selectedUserCost.by_use_case?.length" class="mt-3.5 pt-3 border-t border-emerald-500/20 flex flex-wrap gap-2">
+                <div
+                    v-for="uc in selectedUserCost.by_use_case"
+                    :key="uc.use_case"
+                    class="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs"
+                >
+                    <span class="font-semibold text-[var(--text)]">{{ uc.label }}</span>
+                    <span class="text-[var(--text-muted)]">{{ uc.calls }}×</span>
+                    <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">{{ uc.cost_formatted }}</span>
+                    <span class="text-[10px] text-[var(--text-muted)]">(~৳{{ uc.cost_bdt }})</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Top Students by Cost (Quick Click-to-Calculate Strip) -->
+        <div
+            v-else-if="topUserCosts.length"
+            class="mb-5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-2xs"
+        >
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="font-bold text-[var(--text-muted)] shrink-0">
+                    {{ locale === 'en' ? 'Top User Costs (Filtered):' : 'সর্বোচ্চ খরচ (ফিল্টার অনুযায়ী):' }}
+                </span>
+                <button
+                    v-for="u in topUserCosts"
+                    :key="u.student_id"
+                    type="button"
+                    @click="selectStudentCost(u.student_id)"
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 py-1 text-xs font-medium text-[var(--text)] hover:border-[var(--primary)] transition-colors"
+                    :title="`Calculate detailed cost for ${u.name}`"
+                >
+                    <span class="font-semibold max-w-[130px] truncate">{{ u.name }}</span>
+                    <span class="text-[var(--text-muted)]">({{ u.total_calls }})</span>
+                    <span class="font-mono font-bold text-emerald-600 dark:text-emerald-400">{{ u.total_cost_formatted }}</span>
+                    <span class="text-[10px] text-[var(--text-muted)]">~৳{{ u.total_cost_bdt }}</span>
+                </button>
             </div>
         </div>
 
@@ -510,9 +666,14 @@ function submitClearLogs() {
                                     </div>
                                     <div class="min-w-0">
                                         <div class="flex items-center gap-1.5">
-                                            <span class="font-bold text-[var(--text)] truncate max-w-[140px]" :title="log.user_name">
+                                            <button
+                                                type="button"
+                                                @click="filterByLogUser(log)"
+                                                class="font-bold text-[var(--text)] hover:text-[var(--primary)] hover:underline truncate max-w-[140px] text-left cursor-pointer"
+                                                :title="`Filter & calculate cost for ${log.user_name || 'this user'}`"
+                                            >
                                                 {{ log.user_name || 'Anonymous' }}
-                                            </span>
+                                            </button>
                                             <span
                                                 class="rounded-full border px-1.5 py-0.2 text-[9px] font-semibold"
                                                 :class="getUserRoleBadge(log.user_type).color"

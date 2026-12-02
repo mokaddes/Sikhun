@@ -1066,6 +1066,7 @@ onBeforeUnmount(() => {
 
         <!-- Slide-out Chapter Sidebar Drawer -->
         <aside
+            v-if="chapters?.length"
             class="absolute inset-y-0 left-0 z-40 w-72 sm:w-84 max-w-[85vw] bg-white/95 dark:bg-neutral-900/95 backdrop-blur-xl border-r border-slate-200 dark:border-neutral-800 shadow-2xl flex flex-col transition-transform duration-300 ease-in-out text-left"
             :class="chapterSidebarOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none'"
             @click.stop

@@ -89,7 +89,7 @@ class MyBookController extends BaseApiController
             'description' => $validated['description'] ?? null,
             'file_path' => $path,
             'total_pages' => $detectedPages,
-            'rag_enabled' => $request->boolean('rag_enabled', true),
+            'rag_enabled' => true,
             'processing_status' => 'pending',
         ]);
 

@@ -31,7 +31,6 @@ const showUploadModal = ref(false);
 const title = ref('');
 const description = ref('');
 const pdfFile = ref(null);
-const enableRag = ref(true);
 const uploading = ref(false);
 const uploadError = ref('');
 
@@ -53,7 +52,6 @@ function uploadBook() {
     form.append('title', title.value.trim());
     if (description.value.trim()) form.append('description', description.value.trim());
     form.append('pdf', pdfFile.value);
-    form.append('rag_enabled', enableRag.value ? '1' : '0');
 
     uploading.value = true;
     router.post('/my-books', form, {
@@ -63,7 +61,6 @@ function uploadBook() {
             title.value = '';
             description.value = '';
             pdfFile.value = null;
-            enableRag.value = true;
             uploadError.value = '';
             showUploadModal.value = false;
             const input = document.getElementById('my-book-pdf-modal');
@@ -219,7 +216,6 @@ const statusBadge = (status) => {
                             {{ t('bookshelf.continue_reading') }}
                         </Link>
                         <button
-                            v-if="myBook.rag_enabled"
                             type="button"
                             @click="askAi(myBook)"
                             class="btn btn-primary btn-sm inline-flex items-center gap-1.5 rounded-xl text-xs font-bold shadow-sm"
@@ -446,26 +442,6 @@ const statusBadge = (status) => {
                             <p v-if="uploadError" class="mt-1 text-xs text-rose-500 font-medium">
                                 {{ uploadError }}
                             </p>
-                        </div>
-
-                        <!-- RAG Option Switch / Checkbox -->
-                        <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface2)]/60 p-4">
-                            <label class="flex items-start gap-3 cursor-pointer">
-                                <input
-                                    v-model="enableRag"
-                                    type="checkbox"
-                                    class="mt-0.5 h-4 w-4 rounded text-[var(--primary)] focus:ring-[var(--primary)]"
-                                />
-                                <div class="text-xs">
-                                    <span class="block font-bold text-[var(--text)] flex items-center gap-1.5">
-                                        <SparklesIcon class="h-3.5 w-3.5 text-[var(--secondary)]" />
-                                        {{ t('my_books.enable_rag') }}
-                                    </span>
-                                    <span class="mt-0.5 block text-[var(--text-muted)] leading-relaxed">
-                                        {{ t('my_books.enable_rag_hint') }}
-                                    </span>
-                                </div>
-                            </label>
                         </div>
 
                         <!-- Modal Actions -->

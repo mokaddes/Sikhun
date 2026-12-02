@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, nextTick, onMounted } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { Head, usePage, router } from '@inertiajs/vue3';
 import StudentLayout from '@/Components/Layout/StudentLayout.vue';
 import { useI18n } from '@/i18n';
@@ -45,9 +45,12 @@ const attachingBook = ref(false);
 const selectedImage = ref(null);
 const imagePreview = ref(null);
 const fileInput = ref(null);
+const messageBlobUrls = [];
 
 const attachedBook = computed(() => {
-    if (props.session.source_type === 'upload') return props.session.myBook ?? null;
+    if (props.session.source_type === 'upload') {
+        return props.session.my_book ?? props.session.myBook ?? null;
+    }
     return props.session.source_book_id ? (props.session.book ?? null) : null;
 });
 
@@ -99,9 +102,10 @@ function attachBook(book) {
         preserveScroll: true,
         onSuccess: () => {
             bookModalOpen.value = false;
+        },
+        onFinish: () => {
             attachingBook.value = false;
         },
-        onError: () => (attachingBook.value = false),
     });
 }
 
@@ -111,9 +115,10 @@ function attachMyBook(myBook) {
         preserveScroll: true,
         onSuccess: () => {
             bookModalOpen.value = false;
+        },
+        onFinish: () => {
             attachingBook.value = false;
         },
-        onError: () => (attachingBook.value = false),
     });
 }
 
@@ -125,14 +130,22 @@ async function send() {
     formData.append('message', text);
     if (selectedImage.value) formData.append('image', selectedImage.value);
 
+    const previewUrl = imagePreview.value;
+    const contentParts = [{ type: 'text', text }];
+    if (previewUrl) {
+        contentParts.push({ type: 'image', path: null, url: previewUrl });
+        messageBlobUrls.push(previewUrl);
+    }
+
     messages.value.push({
         role: 'user',
-        content: [{ type: 'text', text }, { type: 'image', path: null, url: imagePreview.value }],
+        content: contentParts,
     });
 
     draft.value = '';
     if (composerRef.value) composerRef.value.style.height = 'auto';
-    removeImage();
+    selectedImage.value = null;
+    imagePreview.value = null;
     streaming.value = true;
     currentReply.value = '';
     scrollToBottom();
@@ -218,6 +231,14 @@ function onComposerKeydown(e) {
 }
 
 onMounted(scrollToBottom);
+onUnmounted(() => {
+    for (const url of messageBlobUrls) {
+        URL.revokeObjectURL(url);
+    }
+    if (imagePreview.value) {
+        URL.revokeObjectURL(imagePreview.value);
+    }
+});
 </script>
 
 <template>

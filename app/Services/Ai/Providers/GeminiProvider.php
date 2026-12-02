@@ -37,12 +37,49 @@ class GeminiProvider implements AiProviderContract
 
         foreach ($messages as $m) {
             if ($m['role'] === 'system') {
-                $systemPrefix .= $m['content']."\n\n";
+                $systemText = is_string($m['content']) ? $m['content'] : '';
+                if ($systemText !== '') {
+                    $systemPrefix .= $systemText."\n\n";
+                }
                 continue;
             }
+
+            $parts = [];
+            if (is_array($m['content'])) {
+                foreach ($m['content'] as $part) {
+                    $type = $part['type'] ?? null;
+                    if ($type === 'text') {
+                        $text = (string) ($part['text'] ?? '');
+                        if ($text !== '') {
+                            $parts[] = ['text' => $text];
+                        }
+                    } elseif ($type === 'image_url') {
+                        $url = (string) ($part['image_url']['url'] ?? '');
+                        if (preg_match('/^data:([^;]+);base64,(.+)$/s', $url, $matches)) {
+                            $parts[] = [
+                                'inline_data' => [
+                                    'mime_type' => $matches[1],
+                                    'data' => $matches[2],
+                                ],
+                            ];
+                        }
+                    }
+                }
+            } else {
+                $parts[] = ['text' => (string) ($m['content'] ?? '')];
+            }
+
+            if ($contents === [] && $systemPrefix !== '') {
+                array_unshift($parts, ['text' => $systemPrefix]);
+            }
+
+            if ($parts === []) {
+                $parts[] = ['text' => ''];
+            }
+
             $contents[] = [
                 'role' => $m['role'] === 'assistant' ? 'model' : 'user',
-                'parts' => [['text' => $contents === [] ? $systemPrefix.$m['content'] : $m['content']]],
+                'parts' => $parts,
             ];
         }
 
@@ -87,6 +124,10 @@ class GeminiProvider implements AiProviderContract
             "{$this->baseUrl()}/v1beta/models/{$model}:streamGenerateContent",
             ['contents' => $this->toGeminiContents($messages)]
         );
+
+        if ($response->failed()) {
+            throw new \RuntimeException('Gemini stream failed (HTTP '.$response->status().'): '.mb_substr($response->body(), 0, 300));
+        }
 
         $body = $response->toPsrResponse()->getBody();
         $buffer = '';

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Student;
 use App\Contracts\AiProviderContract;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Student\CreateChatSessionRequest;
+use App\Models\AiProvider;
 use App\Models\AiSession;
 use App\Models\Book;
 use App\Models\MyBook;
@@ -12,6 +13,7 @@ use App\Services\AccessGrantService;
 use App\Services\Ai\AiProviderFactory;
 use App\Services\Ai\BookChunkRetrievalService;
 use App\Services\Ai\Providers\AbstractOpenAiCompatibleProvider;
+use App\Services\Ai\Providers\GeminiProvider;
 use App\Services\BookAccessService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -270,20 +272,65 @@ class AiChatController extends Controller
                 array_slice($messages, -10) // keep the payload bounded
             );
 
+            $hasImageInPayload = $imagePath !== null || collect($payload)->contains(function (array $m) {
+                return is_array($m['content']) && collect($m['content'])->contains(fn ($p) => ($p['type'] ?? null) === 'image' && ! empty($p['path']));
+            });
+
             $fullReply = '';
+            $lastError = null;
 
+            $providersToTry = [];
             try {
-                $provider = AiProviderFactory::default('book_chat', ['student' => $student]);
-                $payload = $this->normalizePayloadForProvider($payload, $provider);
-
-                foreach ($provider->stream($payload) as $chunk) {
-                    $fullReply .= $chunk;
-                    echo 'data: '.json_encode(['content' => $chunk, 'done' => false])."\n\n";
-                    ob_flush();
-                    flush();
-                }
+                $providersToTry[] = AiProviderFactory::default('book_chat', ['student' => $student]);
             } catch (\Throwable $e) {
-                echo 'data: '.json_encode(['error' => 'AI service unavailable: '.$e->getMessage()])."\n\n";
+                $lastError = $e;
+            }
+
+            if ($hasImageInPayload) {
+                try {
+                    $providersToTry[] = AiProviderFactory::default('book_ocr', ['student' => $student]);
+                } catch (\Throwable $e) {
+                    $lastError ??= $e;
+                }
+
+                $geminiModel = AiProvider::where('is_active', true)
+                    ->whereIn('type', ['google_gemini', 'gemini'])
+                    ->first();
+                if ($geminiModel) {
+                    $providersToTry[] = AiProviderFactory::make($geminiModel->id, 'book_chat', ['student' => $student]);
+                }
+            }
+
+            foreach ($providersToTry as $provider) {
+                try {
+                    $normalizedPayload = $this->normalizePayloadForProvider($payload, $provider);
+                    $chunked = '';
+
+                    foreach ($provider->stream($normalizedPayload) as $chunk) {
+                        $chunked .= $chunk;
+                        echo 'data: '.json_encode(['content' => $chunk, 'done' => false])."\n\n";
+                        ob_flush();
+                        flush();
+                    }
+
+                    if ($chunked !== '') {
+                        $fullReply = $chunked;
+                        $lastError = null;
+                        break;
+                    }
+                } catch (\Throwable $e) {
+                    $lastError = $e;
+                    if ($fullReply !== '') {
+                        break;
+                    }
+                }
+            }
+
+            if ($fullReply === '') {
+                $msg = $lastError
+                    ? 'AI service unavailable: '.$lastError->getMessage()
+                    : 'AI could not generate a response for this request. Please try again.';
+                echo 'data: '.json_encode(['error' => $msg])."\n\n";
                 ob_flush();
                 flush();
 
@@ -333,10 +380,14 @@ class AiChatController extends Controller
      */
     private function normalizePayloadForProvider(array $payload, AiProviderContract $provider): array
     {
-        $isOpenAi = $provider instanceof AbstractOpenAiCompatibleProvider
-            || ($provider instanceof \App\Services\Ai\LoggingAiProviderDecorator && $provider->getInner() instanceof AbstractOpenAiCompatibleProvider);
+        $inner = $provider instanceof \App\Services\Ai\LoggingAiProviderDecorator
+            ? $provider->getInner()
+            : $provider;
 
-        if ($isOpenAi) {
+        $supportsMultimodal = $inner instanceof AbstractOpenAiCompatibleProvider
+            || $inner instanceof GeminiProvider;
+
+        if ($supportsMultimodal) {
             return array_map(function (array $message) {
                 if (is_string($message['content'])) {
                     return $message;
@@ -392,24 +443,42 @@ class AiChatController extends Controller
      */
     private function myBookContext(MyBook $myBook, string $question): string
     {
-        $terms = collect(preg_split('/\s+/u', mb_strtolower($question) ?: '') ?? [])
-            ->filter(fn (string $w) => mb_strlen($w) > 2)
-            ->values();
+        $normalizedQuestion = strtr($question, [
+            '০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4',
+            '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9',
+        ]);
 
-        $pages = $myBook->pages()->get(['page_number', 'content']);
+        // If the student explicitly asks about page number(s) (e.g. "page 5", "পৃষ্ঠা ৫", "পেজ 5"),
+        // fetch those exact pages directly.
+        $requestedPages = [];
+        if (preg_match_all('/(?:page|p\.?|পৃষ্ঠা|পেজ|পাতা)\s*(?:no\.?|নং|নম্বর)?\s*(\d+)/iu', $normalizedQuestion, $matches)) {
+            $requestedPages = array_values(array_unique(array_map('intval', $matches[1])));
+        }
 
-        if ($terms->isEmpty()) {
-            $pages = $pages->take(5);
+        $allPages = $myBook->pages()->orderBy('page_number')->get(['page_number', 'content']);
+
+        if (! empty($requestedPages)) {
+            $pages = $allPages->whereIn('page_number', $requestedPages)->values();
         } else {
-            $pages = $pages->map(function ($page) use ($terms) {
-                $lower = mb_strtolower((string) $page->content);
-                $score = $terms->sum(fn (string $w) => mb_substr_count($lower, $w));
+            $terms = collect(preg_split('/\s+/u', mb_strtolower($normalizedQuestion) ?: '') ?? [])
+                ->filter(fn (string $w) => mb_strlen($w) > 2)
+                ->values();
 
-                return ['page' => $page, 'score' => $score];
-            })->filter(fn ($row) => $row['score'] > 0)
-                ->sortByDesc('score')
-                ->take(5)
-                ->map(fn ($row) => $row['page']);
+            if ($terms->isEmpty()) {
+                $pages = $allPages->take(5);
+            } else {
+                $scored = $allPages->map(function ($page) use ($terms) {
+                    $lower = mb_strtolower((string) $page->content);
+                    $score = $terms->sum(fn (string $w) => mb_substr_count($lower, $w));
+
+                    return ['page' => $page, 'score' => $score];
+                })->filter(fn ($row) => $row['score'] > 0)
+                    ->sortByDesc('score')
+                    ->take(5)
+                    ->map(fn ($row) => $row['page']);
+
+                $pages = $scored->isNotEmpty() ? $scored : $allPages->take(5);
+            }
         }
 
         $blocks = [];

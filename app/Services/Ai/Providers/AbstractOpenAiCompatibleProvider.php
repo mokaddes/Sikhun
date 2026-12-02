@@ -63,6 +63,10 @@ abstract class AbstractOpenAiCompatibleProvider implements AiProviderContract
                 'stream' => true,
             ]);
 
+        if ($response->failed()) {
+            throw new \RuntimeException('AI provider stream failed (HTTP '.$response->status().'): '.mb_substr($response->body(), 0, 300));
+        }
+
         $body = $response->toPsrResponse()->getBody();
         $buffer = '';
 

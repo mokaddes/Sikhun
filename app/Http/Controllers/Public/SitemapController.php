@@ -114,6 +114,16 @@ class SitemapController extends Controller
             ];
         }
 
+        // 2d. Bangladesh Interactive Map SEO Pages (/tools/bangladesh-map/{layer}/{region?})
+        foreach (app(\App\Services\BangladeshMapCatalog::class)->sitemapEntries() as $entry) {
+            $urls[] = [
+                'loc' => $baseUrl.$entry['path'],
+                'lastmod' => $now,
+                'changefreq' => $entry['changefreq'],
+                'priority' => $entry['priority'],
+            ];
+        }
+
         // 3. Published Books
         $books = Book::published()
             ->select(['slug', 'updated_at'])

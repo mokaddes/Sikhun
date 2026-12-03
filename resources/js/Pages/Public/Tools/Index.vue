@@ -44,6 +44,8 @@ import RegexTester from './Components/RegexTester.vue';
 
 const props = defineProps({
     initialTool: { type: String, default: 'catalog' },
+    initialMapLayer: { type: String, default: null },
+    initialMapRegion: { type: String, default: null },
     isPaid: { type: Boolean, default: false },
     isAuthenticated: { type: Boolean, default: false },
     recentJobs: Array,
@@ -579,7 +581,13 @@ function convertText(mode) {
 
             <!-- ACTIVE TOOL VIEWS -->
             <section v-else-if="activeTab === 'bd_map'">
-                <BangladeshMapExplorer :en="en" :is-paid="isPaid" :is-authenticated="isAuthenticated" />
+                <BangladeshMapExplorer
+                    :en="en"
+                    :is-paid="isPaid"
+                    :is-authenticated="isAuthenticated"
+                    :initial-layer="initialMapLayer"
+                    :initial-region="initialMapRegion"
+                />
             </section>
             <section v-else-if="activeTab === 'formulas'"><FormulaConverter :en="en" /></section>
             <section v-else-if="activeTab === 'gpa'"><SmartGpaCalculator :en="en" /></section>

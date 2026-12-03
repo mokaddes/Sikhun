@@ -107,9 +107,23 @@ const offerForm = useForm({
     title: '',
     body: '',
     action_url: '/subscription/plans',
-    send_email: true,
+    send_push: true,
+    send_email: Boolean(props.student.email),
 });
+function setOfferChannelPreset(mode) {
+    if (mode === 'both') {
+        offerForm.send_push = true;
+        offerForm.send_email = Boolean(props.student.email);
+    } else if (mode === 'push') {
+        offerForm.send_push = true;
+        offerForm.send_email = false;
+    } else if (mode === 'email') {
+        offerForm.send_push = false;
+        offerForm.send_email = Boolean(props.student.email);
+    }
+}
 function submitOffer() {
+    if (!offerForm.send_push && !offerForm.send_email) return;
     offerForm.post(`/admin/students/${props.student.id}/send-offer`, {
         preserveScroll: true,
         onSuccess: () => offerForm.reset('title', 'body'),
@@ -435,11 +449,12 @@ function deleteUploadedBook(myBookId) {
         <!-- TAB 2: Student Activity & Usage History -->
         <div v-show="activeTab === 'history'" class="space-y-6">
             <!-- Summary / Filter Pills -->
-            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
                 <button
                     v-for="f in [
                         { id: 'all', label: 'All Activity', count: activityHistory.counts.total },
-                        { id: 'exams', label: 'Exams', count: activityHistory.counts.exams },
+                        { id: 'ai_exams', label: 'AI Exams', count: activityHistory.counts.ai_exams ?? 0 },
+                        { id: 'question_bank_exams', label: 'Question Bank (Free)', count: activityHistory.counts.question_bank_exams ?? 0 },
                         { id: 'flashcards', label: 'Flashcards', count: activityHistory.counts.flashcards },
                         { id: 'chats', label: 'AI Chats', count: activityHistory.counts.chats },
                         { id: 'ai_logs', label: 'AI Logs', count: activityHistory.counts.ai_logs },
@@ -460,15 +475,38 @@ function deleteUploadedBook(myBookId) {
 
             <div class="grid md:grid-cols-2 gap-6">
                 <!-- Exam Creation & Attempt History -->
-                <div v-if="historyFilter === 'all' || historyFilter === 'exams'" class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6">
-                    <div class="flex items-center justify-between gap-2 mb-3">
-                        <h2 class="font-heading text-lg font-bold">Exam History</h2>
-                        <span class="text-xs font-semibold text-[var(--text-muted)]">{{ activityHistory.counts.exams }} total</span>
+                <div v-if="historyFilter === 'all' || historyFilter === 'ai_exams' || historyFilter === 'question_bank_exams'" class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <h2 class="font-heading text-lg font-bold">
+                            {{ historyFilter === 'ai_exams' ? 'AI Exam History' : (historyFilter === 'question_bank_exams' ? 'Question Bank History (Free)' : 'Exam History') }}
+                        </h2>
+                        <div class="flex items-center gap-2 text-[11px] font-semibold">
+                            <span class="px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                                AI: {{ activityHistory.counts.ai_exams ?? 0 }}
+                            </span>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                                QB Free: {{ activityHistory.counts.question_bank_exams ?? 0 }}
+                            </span>
+                        </div>
                     </div>
                     <div class="max-h-96 overflow-y-auto divide-y divide-[var(--border)] text-xs">
-                        <div v-for="ex in activityHistory.exams" :key="ex.id" class="py-2.5 flex items-start justify-between gap-3">
+                        <div
+                            v-for="ex in (activityHistory.exams || []).filter((e) => historyFilter === 'ai_exams' ? e.is_ai_generated : (historyFilter === 'question_bank_exams' ? !e.is_ai_generated : true))"
+                            :key="ex.id"
+                            class="py-2.5 flex items-start justify-between gap-3"
+                        >
                             <div class="min-w-0">
-                                <div class="font-semibold text-[var(--text)] truncate">{{ ex.title }}</div>
+                                <div class="flex items-center gap-1.5 min-w-0">
+                                    <span
+                                        class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                                        :class="ex.is_ai_generated
+                                            ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                                            : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'"
+                                    >
+                                        {{ ex.is_ai_generated ? 'AI Exam' : 'QB · Free' }}
+                                    </span>
+                                    <span class="font-semibold text-[var(--text)] truncate">{{ ex.title }}</span>
+                                </div>
                                 <div class="mt-0.5 text-[var(--text-muted)]">
                                     {{ ex.source_type || 'exam' }}<span v-if="ex.mode"> · {{ ex.mode }}</span> · {{ formatDateTime(ex.created_at) }}
                                 </div>
@@ -483,14 +521,19 @@ function deleteUploadedBook(myBookId) {
                                     <span v-if="ex.time_taken_seconds" class="text-[10px] text-[var(--text-muted)]">{{ formatDuration(ex.time_taken_seconds) }}</span>
                                     <span
                                         class="uppercase text-[10px] font-bold"
-                                        :class="ex.status === 'completed' ? 'text-emerald-500' : 'text-amber-500'"
+                                        :class="ex.status === 'completed' ? 'text-emerald-500' : (ex.status === 'failed' ? 'text-red-500' : 'text-amber-500')"
                                     >
                                         {{ ex.status || 'created' }}
                                     </span>
                                 </div>
                             </div>
                         </div>
-                        <div v-if="!activityHistory.exams?.length" class="py-6 text-center text-[var(--text-muted)]">No exams created yet.</div>
+                        <div
+                            v-if="!(activityHistory.exams || []).filter((e) => historyFilter === 'ai_exams' ? e.is_ai_generated : (historyFilter === 'question_bank_exams' ? !e.is_ai_generated : true)).length"
+                            class="py-6 text-center text-[var(--text-muted)]"
+                        >
+                            No exams in this category yet.
+                        </div>
                     </div>
                 </div>
 
@@ -765,8 +808,61 @@ function deleteUploadedBook(myBookId) {
         <!-- TAB 4: Send User-Specific Offer -->
         <div v-show="activeTab === 'offer'" class="max-w-xl rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6">
             <h2 class="font-heading text-lg font-bold mb-1">Send Personal Offer / Notification</h2>
-            <p class="text-xs text-[var(--text-muted)] mb-5">Sends directly to {{ student.name }} via In-App Notification, Google Firebase Push Notification, and Email.</p>
+            <p class="text-xs text-[var(--text-muted)] mb-5">Choose whether to send to {{ student.name }} via Push Notification only, Email only, or both.</p>
             <form @submit.prevent="submitOffer" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-bold mb-2">Delivery Channel</label>
+                    <div class="grid grid-cols-3 gap-2 mb-3">
+                        <button
+                            type="button"
+                            @click="setOfferChannelPreset('push')"
+                            class="px-3 py-2 rounded-lg border text-xs font-bold transition-colors"
+                            :class="offerForm.send_push && !offerForm.send_email
+                                ? 'border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)]'
+                                : 'border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)] hover:border-[var(--primary)]/50'"
+                        >
+                            Push Only
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="!student.email"
+                            @click="setOfferChannelPreset('email')"
+                            class="px-3 py-2 rounded-lg border text-xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                            :class="!offerForm.send_push && offerForm.send_email
+                                ? 'border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)]'
+                                : 'border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)] hover:border-[var(--primary)]/50'"
+                        >
+                            Email Only
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="!student.email"
+                            @click="setOfferChannelPreset('both')"
+                            class="px-3 py-2 rounded-lg border text-xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                            :class="offerForm.send_push && offerForm.send_email
+                                ? 'border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)]'
+                                : 'border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)] hover:border-[var(--primary)]/50'"
+                        >
+                            Both (Push + Email)
+                        </button>
+                    </div>
+                    <div class="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--surface2)]/60 p-3">
+                        <label class="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                            <input v-model="offerForm.send_push" type="checkbox" class="rounded" />
+                            <span>In-App &amp; Firebase Push Notification</span>
+                        </label>
+                        <label class="flex items-center gap-2 text-xs font-medium" :class="student.email ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'">
+                            <input v-model="offerForm.send_email" :disabled="!student.email" type="checkbox" class="rounded" />
+                            <span>Email to {{ student.email || '(no email on file)' }}</span>
+                        </label>
+                    </div>
+                    <p v-if="!offerForm.send_push && !offerForm.send_email" class="mt-1.5 text-xs text-red-500">
+                        Please select at least one channel (Push or Email).
+                    </p>
+                    <p v-if="offerForm.errors.channels" class="mt-1.5 text-xs text-red-500">
+                        {{ offerForm.errors.channels }}
+                    </p>
+                </div>
                 <div>
                     <label class="block text-xs font-bold mb-1">Offer Title</label>
                     <input v-model="offerForm.title" type="text" required placeholder="e.g. আপনার জন্য ৩০% স্পেশাল ডিসকাউন্ট!" class="w-full px-3.5 py-2.5 rounded-lg bg-[var(--surface2)] border border-[var(--border)] text-sm" />
@@ -779,12 +875,18 @@ function deleteUploadedBook(myBookId) {
                     <label class="block text-xs font-bold mb-1">Clickable Link (Optional)</label>
                     <input v-model="offerForm.action_url" type="text" placeholder="/subscription/plans or https://sikhun.com/..." class="w-full px-3.5 py-2.5 rounded-lg bg-[var(--surface2)] border border-[var(--border)] text-sm" />
                 </div>
-                <label class="flex items-center gap-2 text-sm cursor-pointer">
-                    <input v-model="offerForm.send_email" type="checkbox" class="rounded" />
-                    <span>Also send Email to {{ student.email || '(no email)' }}</span>
-                </label>
-                <button type="submit" :disabled="offerForm.processing" class="px-5 py-2.5 rounded-lg bg-[var(--primary)] text-white text-sm font-bold disabled:opacity-60">
-                    {{ offerForm.processing ? 'Sending...' : 'Send Personal Offer Now' }}
+                <button
+                    type="submit"
+                    :disabled="offerForm.processing || (!offerForm.send_push && !offerForm.send_email)"
+                    class="px-5 py-2.5 rounded-lg bg-[var(--primary)] text-white text-sm font-bold disabled:opacity-60"
+                >
+                    {{
+                        offerForm.processing
+                            ? 'Sending...'
+                            : (offerForm.send_push && offerForm.send_email
+                                ? 'Send Push & Email Now'
+                                : (offerForm.send_push ? 'Send Push Notification Now' : 'Send Email Now'))
+                    }}
                 </button>
             </form>
         </div>

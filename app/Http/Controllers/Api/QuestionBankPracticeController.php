@@ -147,7 +147,10 @@ class QuestionBankPracticeController extends BaseApiController
             'mode' => 'exam',
             'title' => 'কাস্টম মক টেস্ট - প্রশ্নব্যাংক',
             'source_type' => 'topic',
+            'is_ai_generated' => false,
+            'quota_charged' => false,
             'config' => [
+                'origin' => 'question_bank',
                 'type' => 'mcq',
                 'count' => count($formatted),
                 'duration' => $durationMinutes,

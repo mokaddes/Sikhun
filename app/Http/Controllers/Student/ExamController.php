@@ -12,12 +12,14 @@ use App\Models\BookChunk;
 use App\Models\ExamSession;
 use App\Models\LeaderboardEntry;
 use App\Services\Ai\AiProviderFactory;
+use App\Services\AiExamQuotaService;
 use App\Services\BookAccessService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -42,11 +44,17 @@ class ExamController extends Controller
                 $query->where('status', $status);
             } elseif (in_array($status, ['practice', 'exam'])) {
                 $query->where('mode', $status);
+            } elseif ($status === 'ai') {
+                $query->aiGenerated();
+            } elseif ($status === 'question_bank') {
+                $query->questionBank();
             }
         }
 
         $stats = [
             'total' => $student->examSessions()->count(),
+            'ai_exams' => $student->examSessions()->aiGenerated()->count(),
+            'question_bank_exams' => $student->examSessions()->questionBank()->count(),
             'completed' => $student->examSessions()->where('status', 'completed')->count(),
             'avg_score' => round((float) ($student->examSessions()->where('status', 'completed')->avg('percentage') ?? 0), 1),
             'highest_score' => round((float) ($student->examSessions()->where('status', 'completed')->max('percentage') ?? 0), 1),
@@ -92,7 +100,7 @@ class ExamController extends Controller
         ]);
     }
 
-    public function create(CreateExamRequest $request, BookAccessService $access): RedirectResponse
+    public function create(CreateExamRequest $request, BookAccessService $access, AiExamQuotaService $quota): RedirectResponse
     {
         $student = auth('web')->user();
         abort_unless($student->hasActiveAiExamAccess(), 403, 'Your AI exam quota is exhausted.');
@@ -134,55 +142,93 @@ class ExamController extends Controller
             }
         }
 
-        $session = $student->examSessions()->create([
-            'title' => $title,
-            'source_type' => $sourceType,
-            'source_book_id' => $sourceBookId,
-            'source_text' => $sourceText,
-            'config' => [
-                'title' => $title,
-                'type' => $request->type,
-                'count' => $request->count,
-                'duration' => $request->duration,
-                'mode' => $request->mode,
-                'chapter_ids' => $chapterIds,
-            ],
-            'mode' => $request->mode,
-            'status' => 'generating',
-            'total' => $request->count,
-        ]);
+        $reservation = $quota->reserve($student);
+        abort_unless($reservation['allowed'], 403, 'Your AI exam quota is exhausted.');
 
-        GenerateExamQuestions::dispatch($session->id);
+        $session = null;
+        try {
+            $session = $student->examSessions()->create([
+                'title' => $title,
+                'source_type' => $sourceType,
+                'is_ai_generated' => true,
+                'quota_charged' => (bool) $reservation['charged'],
+                'source_book_id' => $sourceBookId,
+                'source_text' => $sourceText,
+                'config' => [
+                    'title' => $title,
+                    'type' => $request->type,
+                    'count' => $request->count,
+                    'duration' => $request->duration,
+                    'mode' => $request->mode,
+                    'chapter_ids' => $chapterIds,
+                    'origin' => 'ai',
+                    'quota_source' => $reservation['source'],
+                    'quota_subscription_id' => $reservation['subscription_id'],
+                ],
+                'mode' => $request->mode,
+                'status' => 'generating',
+                'total' => $request->count,
+            ]);
+
+            GenerateExamQuestions::dispatch($session->id);
+        } catch (\Throwable $exception) {
+            if ($session) {
+                $session->update(['status' => 'failed']);
+                $quota->refundSession($session);
+            } else {
+                $quota->refundReservation($student, $reservation);
+            }
+            throw $exception;
+        }
 
         return redirect()->route('exams.show', $session);
     }
 
-    public function retry(ExamSession $exam): RedirectResponse
+    public function retry(ExamSession $exam, AiExamQuotaService $quota): RedirectResponse
     {
         $this->authorizeExam($exam);
+        abort_unless($exam->isAiExam(), 400, 'Only AI-generated exams can be retried.');
         abort_unless($exam->status === 'failed', 409, 'Only failed exam generation can be retried.');
-        abort_unless(auth('web')->user()->hasActiveAiExamAccess(), 403, 'Your AI exam quota is exhausted.');
 
-        $claimed = ExamSession::query()
-            ->whereKey($exam->id)
-            ->where('status', 'failed')
-            ->update([
-                'status' => 'generating',
-                'questions' => null,
-                'answers' => null,
-                'score' => 0,
-                'percentage' => 0,
-                'started_at' => null,
-                'completed_at' => null,
-                'time_taken_seconds' => null,
-                'total' => (int) ($exam->config['count'] ?? 0),
+        $student = auth('web')->user();
+        $reservation = null;
+
+        DB::transaction(function () use ($exam, $student, $quota, &$reservation): void {
+            $claimed = ExamSession::query()
+                ->whereKey($exam->id)
+                ->where('status', 'failed')
+                ->update([
+                    'status' => 'generating',
+                    'questions' => null,
+                    'answers' => null,
+                    'score' => 0,
+                    'percentage' => 0,
+                    'started_at' => null,
+                    'completed_at' => null,
+                    'time_taken_seconds' => null,
+                    'total' => (int) ($exam->config['count'] ?? 0),
+                ]);
+            abort_unless($claimed === 1, 409, 'This exam generation has already been retried.');
+
+            $reservation = $quota->reserve($student);
+            abort_unless($reservation['allowed'], 403, 'Your AI exam quota is exhausted.');
+
+            $config = $exam->config ?? [];
+            $config['origin'] = 'ai';
+            $config['quota_source'] = $reservation['source'];
+            $config['quota_subscription_id'] = $reservation['subscription_id'];
+
+            ExamSession::query()->whereKey($exam->id)->update([
+                'quota_charged' => (bool) $reservation['charged'],
+                'config' => $config,
             ]);
-        abort_unless($claimed === 1, 409, 'This exam generation has already been retried.');
+        });
 
         try {
             GenerateExamQuestions::dispatch($exam->id);
         } catch (\Throwable $exception) {
             $exam->update(['status' => 'failed']);
+            $quota->refundSession($exam);
             throw $exception;
         }
 
@@ -238,14 +284,8 @@ class ExamController extends Controller
 
         $student = auth('web')->user();
 
-        // Free campaign/coupon access is unlimited — never consume paid
-        // quota while a grant is active.
-        if (! app(\App\Services\AccessGrantService::class)->hasActiveAccess($student)) {
-            $student->increment('ai_trial_minutes_used');
-            if ($sub = $student->activeSubscription) {
-                $sub->decrement('ai_exam_count_remaining');
-            }
-        }
+        // AI exam quota is atomically reserved at generation time in create()/retry().
+        // Free Question Bank and Mistake Review exams never consume AI exam quota.
 
         if ($exam->mode === 'exam' && $exam->total >= 10) {
             $now = now();

@@ -771,6 +771,137 @@ class SeoService
     }
 
     /**
+     * Programmatic SEO for Bangladesh Interactive Map clean URLs:
+     * /tools/bangladesh-map, /tools/bangladesh-map/{layer}, /tools/bangladesh-map/{layer}/{region}.
+     */
+    public function forBangladeshMap(?string $layer = null, ?string $region = null): array
+    {
+        if ($layer === null) {
+            return $this->forSpecificTool('bangladesh-map');
+        }
+
+        $catalog = app(BangladeshMapCatalog::class);
+        $layerMeta = $catalog->layerMeta($layer);
+        $baseMapUrl = "{$this->siteUrl}/tools/bangladesh-map";
+        $layerUrl = "{$baseMapUrl}/{$layer}";
+
+        if ($region === null) {
+            return [
+                'title' => "{$layerMeta['title']} | {$this->siteName}",
+                'description' => $layerMeta['desc'],
+                'og_image' => $this->socialImage(),
+                'canonical' => $layerUrl,
+                'keywords' => $layerMeta['kw'],
+                'json_ld' => [
+                    '@context' => 'https://schema.org',
+                    '@type' => 'CollectionPage',
+                    'name' => $layerMeta['title'],
+                    'description' => $layerMeta['desc'],
+                    'url' => $layerUrl,
+                    'inLanguage' => ['bn-BD', 'en-US'],
+                ],
+                'breadcrumb' => $this->breadcrumb([
+                    ['name' => 'Home', 'url' => $this->siteUrl],
+                    ['name' => 'স্টুডেন্ট টুলস', 'url' => "{$this->siteUrl}/tools"],
+                    ['name' => 'বাংলাদেশের মানচিত্র', 'url' => $baseMapUrl],
+                    ['name' => $layerMeta['bn'], 'url' => $layerUrl],
+                ]),
+            ];
+        }
+
+        $item = $catalog->findItem($layer, $region);
+        if (! $item) {
+            return $this->forBangladeshMap($layer);
+        }
+
+        $canonical = "{$layerUrl}/{$region}";
+        $nameBn = $item['nameBn'] ?? $region;
+        $nameEn = $item['nameEn'] ?? $region;
+        $faqs = $catalog->faqsFor($layer, $item);
+
+        if ($layer === 'divisions') {
+            $area = $catalog->formatBnNumber($item['areaKm2'] ?? null);
+            $pop = $catalog->formatBnNumber($item['population'] ?? null);
+            $distCount = $catalog->toBn($item['districtCount'] ?? null);
+            $upazilaCount = $catalog->toBn($item['upazilaCount'] ?? null);
+            $title = "{$nameBn} ({$nameEn}) — মানচিত্র, {$distCount} জেলা, আয়তন, জনসংখ্যা ও বিসিএস তথ্য | {$this->siteName}";
+            $desc = "{$nameBn} ({$nameEn})-এর ইন্টারেক্টিভ মানচিত্র, {$distCount}টি জেলা ও {$upazilaCount}টি উপজেলা, আয়তন {$area} বর্গ কি.মি., বিবিএস ২০২২ জনসংখ্যা {$pop}, ইতিহাস, বিখ্যাত স্থান ও বিসিএস-ভর্তি পরীক্ষার সাধারণ জ্ঞান।";
+            $kw = "{$nameBn}, {$nameEn}, {$nameBn} মানচিত্র, {$nameBn} জেলা কয়টি, {$nameBn} আয়তন ও জনসংখ্যা, {$nameEn} map Bangladesh, BCS GK {$nameBn}";
+            $schemaType = 'AdministrativeArea';
+        } elseif ($layer === 'districts') {
+            $div = $catalog->data()['divisions'][$item['divisionKey'] ?? ''] ?? null;
+            $divNameBn = $div['nameBn'] ?? '';
+            $area = $catalog->formatBnNumber($item['areaKm2'] ?? null);
+            $pop = $catalog->formatBnNumber($item['population'] ?? null);
+            $upazila = $catalog->toBn($item['upazilaCount'] ?? null);
+            $title = "{$nameBn} ({$nameEn}) — মানচিত্র, {$upazila} উপজেলা, আয়তন, ইতিহাস ও বিসিএস তথ্য | {$this->siteName}";
+            $desc = "{$divNameBn}-এর {$nameBn} ({$nameEn})-এর ইন্টারেক্টিভ মানচিত্র, আয়তন {$area} বর্গ কি.মি., জনসংখ্যা {$pop}, {$upazila}টি উপজেলা, বিখ্যাত পরিচিতি ({$item['famousBn']}) ও বিসিএস-ভর্তি পরীক্ষার গুরুত্বপূর্ণ সাধারণ জ্ঞান।";
+            $kw = "{$nameBn}, {$nameEn}, {$nameBn} মানচিত্র, {$nameBn} উপজেলা কয়টি, {$nameBn} কিসের জন্য বিখ্যাত, {$nameEn} district map Bangladesh";
+            $schemaType = 'AdministrativeArea';
+        } elseif ($layer === 'rivers') {
+            $len = $item['lengthKm'] ?? '';
+            $title = "{$nameBn} ({$nameEn}) — মানচিত্র, উৎপত্তি, দৈর্ঘ্য ({$len}), মোহনা ও বিসিএস তথ্য | {$this->siteName}";
+            $desc = "{$nameBn} ({$nameEn})-এর মানচিত্র ও বিস্তারিত তথ্য: উৎপত্তি {$item['originBn']}, মোহনা {$item['mouthBn']}, দৈর্ঘ্য {$len}, প্রবাহিত জেলা ({$item['districtsBn']}) এবং বিসিএস পরীক্ষার গুরুত্বপূর্ণ প্রশ্নোত্তর।";
+            $kw = "{$nameBn}, {$nameEn}, {$nameBn} উৎপত্তি ও মোহনা, {$nameBn} দৈর্ঘ্য, বাংলাদেশের নদ-নদী মানচিত্র, {$nameEn} map";
+            $schemaType = 'RiverBodyOfWater';
+        } else {
+            $dist = $catalog->data()['districts'][$item['districtKey'] ?? ''] ?? null;
+            $distNameBn = $dist['nameBn'] ?? 'বাংলাদেশ';
+            $title = "{$nameBn} ({$nameEn}) — অবস্থান, ইতিহাস, মানচিত্র ও ভর্তি-বিসিএস তথ্য | {$this->siteName}";
+            $desc = "{$distNameBn}-এ অবস্থিত {$nameBn} ({$nameEn})-এর মানচিত্র, প্রতিষ্ঠাকাল, পরিচিতি এবং বিসিএস ও বিশ্ববিদ্যালয় ভর্তি পরীক্ষার গুরুত্বপূর্ণ সাধারণ জ্ঞান।";
+            $kw = "{$nameBn}, {$nameEn}, {$nameBn} কোথায় অবস্থিত, {$nameBn} ইতিহাস, Bangladesh map landmarks";
+            $schemaType = 'Place';
+        }
+
+        $placeNode = array_filter([
+            '@type' => $schemaType,
+            'name' => $nameBn,
+            'alternateName' => $nameEn,
+            'description' => $desc,
+            'url' => $canonical,
+            'sameAs' => $item['govUrl'] ?? null,
+            'containedInPlace' => [
+                '@type' => 'Country',
+                'name' => 'Bangladesh',
+            ],
+        ]);
+
+        $graph = [$placeNode];
+        if (! empty($faqs)) {
+            $graph[] = [
+                '@type' => 'FAQPage',
+                'mainEntity' => array_map(fn ($faq) => [
+                    '@type' => 'Question',
+                    'name' => $faq['q'],
+                    'acceptedAnswer' => [
+                        '@type' => 'Answer',
+                        'text' => $faq['a'],
+                    ],
+                ], $faqs),
+            ];
+        }
+
+        return [
+            'title' => $title,
+            'description' => $desc,
+            'og_image' => $this->socialImage(),
+            'canonical' => $canonical,
+            'keywords' => $kw,
+            'json_ld' => [
+                '@context' => 'https://schema.org',
+                '@graph' => $graph,
+            ],
+            'breadcrumb' => $this->breadcrumb([
+                ['name' => 'Home', 'url' => $this->siteUrl],
+                ['name' => 'স্টুডেন্ট টুলস', 'url' => "{$this->siteUrl}/tools"],
+                ['name' => 'বাংলাদেশের মানচিত্র', 'url' => $baseMapUrl],
+                ['name' => $layerMeta['bn'], 'url' => $layerUrl],
+                ['name' => $nameBn, 'url' => $canonical],
+            ]),
+        ];
+    }
+
+    /**
      * Board & Admission Result Checker Page SEO.
      */
     public function forResults(): array

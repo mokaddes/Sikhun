@@ -335,8 +335,11 @@ class ExamMistakeService
             'mode' => 'practice',
             'title' => $title,
             'source_type' => 'topic',
+            'is_ai_generated' => false,
+            'quota_charged' => false,
             'config' => [
                 'title' => $title,
+                'origin' => 'mistake_review',
                 'type' => 'mcq',
                 'count' => count($formattedQuestions),
                 'duration' => $durationMinutes,

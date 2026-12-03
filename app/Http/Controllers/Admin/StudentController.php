@@ -93,7 +93,9 @@ class StudentController extends Controller
      */
     private function buildActivityHistory(Student $student): array
     {
-        $examsCount = $student->examSessions()->count();
+        $aiExamsCount = $student->examSessions()->aiGenerated()->count();
+        $questionBankExamsCount = $student->examSessions()->questionBank()->count();
+        $examsCount = $aiExamsCount + $questionBankExamsCount;
         $flashcardsCount = $student->flashcardSets()->count();
         $chatsCount = $student->aiSessions()->count();
         $aiLogsCount = AiLog::where('student_id', $student->id)->count();
@@ -109,6 +111,9 @@ class StudentController extends Controller
                 'id' => $e->id,
                 'title' => $e->display_title,
                 'source_type' => $e->source_type,
+                'is_ai_generated' => (bool) $e->is_ai_generated,
+                'quota_charged' => (bool) $e->quota_charged,
+                'origin' => $e->config['origin'] ?? ($e->is_ai_generated ? 'ai' : 'question_bank'),
                 'mode' => $e->mode,
                 'status' => $e->status,
                 'score' => $e->score,
@@ -225,6 +230,8 @@ class StudentController extends Controller
         return [
             'counts' => [
                 'exams' => $examsCount,
+                'ai_exams' => $aiExamsCount,
+                'question_bank_exams' => $questionBankExamsCount,
                 'flashcards' => $flashcardsCount,
                 'chats' => $chatsCount,
                 'ai_logs' => $aiLogsCount,
@@ -593,21 +600,42 @@ class StudentController extends Controller
             'title' => ['required', 'string', 'max:255'],
             'body' => ['required', 'string', 'max:1500'],
             'action_url' => ['nullable', 'string', 'max:500'],
+            'send_push' => ['nullable', 'boolean'],
             'send_email' => ['nullable', 'boolean'],
         ]);
 
+        $sendPush = $request->has('send_push') ? $request->boolean('send_push') : true;
+        $sendEmail = $request->has('send_email') ? $request->boolean('send_email') : true;
+
+        if (! $sendPush && ! $sendEmail) {
+            return back()->withErrors([
+                'channels' => 'Please select at least one delivery channel (Push Notification or Email).',
+            ]);
+        }
+
+        if ($sendEmail && empty($student->email)) {
+            if (! $sendPush) {
+                return back()->withErrors([
+                    'channels' => 'This student does not have an email address on file.',
+                ]);
+            }
+            $sendEmail = false;
+        }
+
         $actionUrl = trim((string) ($validated['action_url'] ?? '')) ?: '/dashboard';
 
-        $notifications->send(
-            student: $student,
-            type: 'special_offer',
-            title: $validated['title'],
-            body: $validated['body'],
-            data: ['url' => $actionUrl],
-            mandatory: true
-        );
+        if ($sendPush) {
+            $notifications->send(
+                student: $student,
+                type: 'special_offer',
+                title: $validated['title'],
+                body: $validated['body'],
+                data: ['url' => $actionUrl],
+                mandatory: true
+            );
+        }
 
-        if ($request->boolean('send_email', true)) {
+        if ($sendEmail) {
             $this->notifyStudent(
                 $student,
                 $validated['title'],
@@ -617,7 +645,15 @@ class StudentController extends Controller
             );
         }
 
-        return back()->with('success', 'Personal offer sent via Notification, Firebase Push'.($request->boolean('send_email', true) ? ' & Email.' : '.'));
+        $channels = [];
+        if ($sendPush) {
+            $channels[] = 'In-App & Firebase Push';
+        }
+        if ($sendEmail) {
+            $channels[] = 'Email';
+        }
+
+        return back()->with('success', 'Personal offer sent via '.implode(' & ', $channels).'.');
     }
 
     public function addBookToShelf(Request $request, Student $student, NotificationService $notifications): RedirectResponse

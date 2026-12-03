@@ -34,6 +34,8 @@ const props = defineProps({
     en: { type: Boolean, default: false },
     isPaid: { type: Boolean, default: false },
     isAuthenticated: { type: Boolean, default: false },
+    initialLayer: { type: String, default: null },
+    initialRegion: { type: String, default: null },
 });
 
 const FREE_EXAM_POINTS_LIMIT = 2;
@@ -643,13 +645,23 @@ function onPointerUp() {
     isDragging.value = false;
 }
 
-// ================= SHARE & PDF EXPORT =================
+// ================= SHARE & CLEAN SEO URL SYNC =================
+function buildCleanMapPath(layer = activeLayer.value, region = activeDetail.value?.key) {
+    if (!layer) return '/tools/bangladesh-map';
+    return region ? `/tools/bangladesh-map/${layer}/${region}` : `/tools/bangladesh-map/${layer}`;
+}
+
 function syncUrlParams() {
     if (typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('layer', activeLayer.value);
-    url.searchParams.set('region', activeDetail.value.key);
-    window.history.replaceState({}, '', url.toString());
+    const cleanPath = buildCleanMapPath();
+    if (window.location.pathname !== cleanPath || window.location.search) {
+        window.history.replaceState({}, '', cleanPath);
+    }
+    if (activeDetail.value?.title) {
+        document.title = props.en
+            ? `${activeDetail.value.title} (${activeDetail.value.badge}) — Bangladesh Map | Sikhun.com`
+            : `${activeDetail.value.title} (${activeDetail.value.altTitle || activeDetail.value.badge}) — বাংলাদেশের মানচিত্র | Sikhun.com`;
+    }
 }
 
 async function copyShareLink() {
@@ -768,27 +780,219 @@ async function loadGeoData() {
     }
 }
 
-function hydrateFromUrl() {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const layer = params.get('layer');
-    const region = params.get('region');
-    if (['divisions', 'districts', 'rivers', 'landmarks'].includes(layer)) {
+// ================= RICH SEO FAQS & DIRECTORY COMPUTEDS =================
+const seoFaqs = computed(() => {
+    const d = activeDetail.value;
+    if (!d) return [];
+    const bn = !props.en;
+
+    if (activeLayer.value === 'divisions') {
+        const raw = BD_DIVISIONS[d.key];
+        if (!raw) return [];
+        return bn
+            ? [
+                  {
+                      q: `${raw.nameBn} (${raw.nameEn})-এর আয়তন ও জনসংখ্যা কত?`,
+                      a: `বিবিএস জনশুমারি ২০২২ অনুযায়ী ${raw.nameBn}-এর মোট আয়তন ${formatNumber(raw.areaKm2)} বর্গ কিলোমিটার এবং জনসংখ্যা ${formatNumber(raw.population)} জন (ঘনত্ব প্রতি বর্গ কি.মি.-এ ${formatNumber(raw.density)} জন)।`,
+                  },
+                  {
+                      q: `${raw.nameBn}-এ মোট কয়টি জেলা, উপজেলা ও সংসদীয় আসন রয়েছে?`,
+                      a: `${raw.nameBn}-এ মোট ${toBnNumber(raw.districtCount)}টি জেলা, ${toBnNumber(raw.upazilaCount)}টি উপজেলা এবং ${toBnNumber(raw.parliamentSeats)}টি জাতীয় সংসদীয় আসন রয়েছে। এর বিভাগীয় সদর দপ্তর ${raw.hqBn}।`,
+                  },
+                  {
+                      q: `${raw.nameBn} কীসের জন্য বিখ্যাত?`,
+                      a: `${raw.nameBn} মূলত ${raw.famousBn}-এর জন্য দেশব্যাপী পরিচিত।`,
+                  },
+                  {
+                      q: `${raw.nameBn}-এর সংক্ষিপ্ত ইতিহাস কী?`,
+                      a: raw.historyBn,
+                  },
+              ]
+            : [
+                  {
+                      q: `What is the area and population of ${raw.nameEn}?`,
+                      a: `According to BBS Census 2022, ${raw.nameEn} covers ${formatNumber(raw.areaKm2)} km² with a population of ${formatNumber(raw.population)} (${formatNumber(raw.density)} per km²).`,
+                  },
+                  {
+                      q: `How many districts and upazilas are in ${raw.nameEn}?`,
+                      a: `${raw.nameEn} consists of ${raw.districtCount} districts, ${raw.upazilaCount} upazilas, and ${raw.parliamentSeats} parliamentary seats. Its headquarters is ${raw.hqEn}.`,
+                  },
+                  {
+                      q: `What is ${raw.nameEn} famous for?`,
+                      a: `${raw.nameEn} is widely known for ${raw.famousEn}.`,
+                  },
+              ];
+    }
+
+    if (activeLayer.value === 'districts') {
+        const raw = BD_DISTRICTS[d.key];
+        if (!raw) return [];
+        const div = BD_DIVISIONS[raw.divisionKey];
+        return bn
+            ? [
+                  {
+                      q: `${raw.nameBn} কোন বিভাগে অবস্থিত এবং এর আয়তন ও জনসংখ্যা কত?`,
+                      a: `${raw.nameBn} (${raw.nameEn}) ${div?.nameBn || ''}-এর অন্তর্গত একটি জেলা। বিবিএস ২০২২ অনুযায়ী এর আয়তন ${formatNumber(raw.areaKm2)} বর্গ কি.মি. এবং জনসংখ্যা ${formatNumber(raw.population)} জন।`,
+                  },
+                  {
+                      q: `${raw.nameBn}-এ কয়টি উপজেলা ও সংসদীয় আসন রয়েছে?`,
+                      a: `${raw.nameBn}-এ মোট ${toBnNumber(raw.upazilaCount)}টি উপজেলা ও ${toBnNumber(raw.parliamentSeats)}টি সংসদীয় আসন রয়েছে। জেলাটি ${formatYear(raw.established)} সালে প্রতিষ্ঠিত হয়।`,
+                  },
+                  {
+                      q: `${raw.nameBn} কীসের জন্য বিখ্যাত?`,
+                      a: `${raw.nameBn} মূলত ${raw.famousBn}-এর জন্য বিখ্যাত।`,
+                  },
+                  {
+                      q: `${raw.nameBn}-এর ইতিহাস ও ভৌগোলিক গুরুত্ব কী?`,
+                      a: raw.historyBn,
+                  },
+              ]
+            : [
+                  {
+                      q: `Which division is ${raw.nameEn} in, and what is its area & population?`,
+                      a: `${raw.nameEn} belongs to ${div?.nameEn || 'Bangladesh'}. It spans ${formatNumber(raw.areaKm2)} km² with a BBS 2022 population of ${formatNumber(raw.population)}.`,
+                  },
+                  {
+                      q: `How many upazilas and seats does ${raw.nameEn} have?`,
+                      a: `${raw.nameEn} has ${raw.upazilaCount} upazilas and ${raw.parliamentSeats} parliamentary constituencies (established ${raw.established}).`,
+                  },
+                  {
+                      q: `What is ${raw.nameEn} famous for?`,
+                      a: raw.famousEn,
+                  },
+              ];
+    }
+
+    if (activeLayer.value === 'rivers') {
+        const raw = BD_RIVERS.find((r) => r.id === d.key);
+        if (!raw) return [];
+        return bn
+            ? [
+                  {
+                      q: `${raw.nameBn} (${raw.nameEn})-এর উৎপত্তিস্থল ও মোহনা কোথায়?`,
+                      a: `${raw.nameBn}-এর উৎপত্তি ${raw.originBn} এবং এটি ${raw.mouthBn}-এ পতিত হয়েছে।`,
+                  },
+                  {
+                      q: `${raw.nameBn}-এর দৈর্ঘ্য কত এবং কোন কোন জেলার ওপর দিয়ে প্রবাহিত?`,
+                      a: `${raw.nameBn}-এর দৈর্ঘ্য প্রায় ${raw.lengthKm}। এটি মূলত ${raw.districtsBn} জেলার মধ্য দিয়ে প্রবাহিত।`,
+                  },
+                  {
+                      q: `${raw.nameBn}-এর প্রধান উপনদী ও শাখানদীগুলো কী কী?`,
+                      a: `${raw.nameBn}-এর উল্লেখযোগ্য উপনদী ও শাখানদী: ${raw.tributariesBn}।`,
+                  },
+              ]
+            : [
+                  {
+                      q: `Where does the ${raw.nameEn} originate and empty?`,
+                      a: `The ${raw.nameEn} originates from ${raw.originEn} and empties into ${raw.mouthEn}.`,
+                  },
+                  {
+                      q: `How long is the ${raw.nameEn} and which districts does it flow through?`,
+                      a: `Its length is approximately ${raw.lengthKmEn}, flowing across ${raw.districtsEn}.`,
+                  },
+              ];
+    }
+
+    const raw = BD_LANDMARKS.find((l) => l.id === d.key);
+    if (!raw) return [];
+    const dist = BD_DISTRICTS[raw.districtKey];
+    return bn
+        ? [
+              {
+                  q: `${raw.nameBn} (${raw.nameEn}) কোথায় অবস্থিত এবং কবে প্রতিষ্ঠিত হয়?`,
+                  a: `${raw.nameBn} বাংলাদেশের ${dist?.nameBn || 'বাংলাদেশ'}-এ অবস্থিত। এটি ${formatYear(raw.established)} সালে প্রতিষ্ঠিত হয়।`,
+              },
+              {
+                  q: `${raw.nameBn} কেন গুরুত্বপূর্ণ ও বিখ্যাত?`,
+                  a: raw.summaryBn,
+              },
+          ]
+        : [
+              {
+                  q: `Where is ${raw.nameEn} located and when was it established?`,
+                  a: `${raw.nameEn} is located in ${dist?.nameEn || 'Bangladesh'} and was established in ${raw.established}.`,
+              },
+              {
+                  q: `Why is ${raw.nameEn} notable?`,
+                  a: raw.summaryEn,
+              },
+          ];
+});
+
+const allDivisionsList = computed(() => Object.values(BD_DIVISIONS));
+const relatedDistrictsForSeo = computed(() => {
+    if (activeLayer.value === 'divisions') {
+        const div = BD_DIVISIONS[selectedDivisionKey.value];
+        return (div?.districts || []).map((k) => BD_DISTRICTS[k]).filter(Boolean);
+    }
+    if (activeLayer.value === 'districts') {
+        const dist = BD_DISTRICTS[selectedDistrictKey.value];
+        const div = dist ? BD_DIVISIONS[dist.divisionKey] : null;
+        return (div?.districts || []).map((k) => BD_DISTRICTS[k]).filter(Boolean);
+    }
+    return Object.values(BD_DISTRICTS).slice(0, 16);
+});
+
+let isHydrating = true;
+
+function applyLayerAndRegion(layer, region) {
+    if (layer && ['divisions', 'districts', 'rivers', 'landmarks'].includes(layer)) {
         activeLayer.value = layer;
     }
     if (region) {
-        if (activeLayer.value === 'divisions' && BD_DIVISIONS[region]) selectedDivisionKey.value = region;
-        if (activeLayer.value === 'districts' && BD_DISTRICTS[region]) selectedDistrictKey.value = region;
-        if (activeLayer.value === 'rivers' && BD_RIVERS.some((r) => r.id === region)) selectedRiverId.value = region;
-        if (activeLayer.value === 'landmarks' && BD_LANDMARKS.some((l) => l.id === region)) {
+        if (activeLayer.value === 'divisions' && BD_DIVISIONS[region]) {
+            selectedDivisionKey.value = region;
+        } else if (activeLayer.value === 'districts' && BD_DISTRICTS[region]) {
+            selectedDistrictKey.value = region;
+            selectedDivisionKey.value = BD_DISTRICTS[region].divisionKey;
+        } else if (activeLayer.value === 'rivers' && BD_RIVERS.some((r) => r.id === region)) {
+            selectedRiverId.value = region;
+        } else if (activeLayer.value === 'landmarks' && BD_LANDMARKS.some((l) => l.id === region)) {
             selectedLandmarkId.value = region;
         }
     }
 }
 
+function hydrateFromUrl() {
+    isHydrating = true;
+    if (props.initialLayer) {
+        applyLayerAndRegion(props.initialLayer, props.initialRegion);
+        isHydrating = false;
+        return;
+    }
+    if (typeof window === 'undefined') {
+        isHydrating = false;
+        return;
+    }
+
+    // Parse clean path /tools/bangladesh-map/{layer}/{region}
+    const pathMatch = window.location.pathname.match(
+        /^\/tools\/bangladesh-map\/(divisions|districts|rivers|landmarks)(?:\/([a-z0-9-]+))?\/?$/i
+    );
+    if (pathMatch) {
+        applyLayerAndRegion(pathMatch[1], pathMatch[2] || null);
+        isHydrating = false;
+        return;
+    }
+
+    // Fallback: legacy query parameters
+    const params = new URLSearchParams(window.location.search);
+    applyLayerAndRegion(params.get('layer'), params.get('region'));
+    isHydrating = false;
+}
+
 watch(activeLayer, () => {
     detailSubTab.value = 'overview';
 });
+
+watch(
+    [activeLayer, selectedDivisionKey, selectedDistrictKey, selectedRiverId, selectedLandmarkId],
+    () => {
+        if (!isHydrating) {
+            syncUrlParams();
+        }
+    }
+);
 
 onMounted(() => {
     hydrateFromUrl();
@@ -1869,6 +2073,187 @@ onMounted(() => {
                 </p>
             </aside>
         </div>
+
+        <!-- RICH SEO KNOWLEDGE, FAQ & CRAWLABLE DIRECTORY SECTION -->
+        <article
+            v-if="activeDetail"
+            class="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-8 shadow-sm space-y-7"
+        >
+            <!-- Breadcrumb Trail -->
+            <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                <Link href="/tools/bangladesh-map" class="hover:text-[var(--primary)] font-medium">
+                    {{ en ? 'Bangladesh Map' : 'বাংলাদেশের মানচিত্র' }}
+                </Link>
+                <span>/</span>
+                <Link
+                    :href="`/tools/bangladesh-map/${activeLayer}`"
+                    class="hover:text-[var(--primary)] font-medium"
+                >
+                    {{
+                        activeLayer === 'divisions'
+                            ? en
+                                ? 'Divisions'
+                                : 'বিভাগসমূহ'
+                            : activeLayer === 'districts'
+                              ? en
+                                  ? '64 Districts'
+                                  : '৬৪ জেলা'
+                              : activeLayer === 'rivers'
+                                ? en
+                                    ? 'Major Rivers'
+                                    : 'নদ-নদী'
+                                : en
+                                  ? 'Universities & Landmarks'
+                                  : 'বিশ্ববিদ্যালয় ও গুরুত্বপূর্ণ স্থান'
+                    }}
+                </Link>
+                <span>/</span>
+                <span class="font-bold text-[var(--text)]">{{ activeDetail.title }}</span>
+            </nav>
+
+            <!-- Article Heading & Narrative -->
+            <div class="space-y-3">
+                <h2 class="font-heading text-xl sm:text-2xl font-extrabold text-[var(--text)]">
+                    {{
+                        en
+                            ? `${activeDetail.title} — Complete Map, Facts, History & BCS Guide`
+                            : `${activeDetail.title} (${activeDetail.altTitle || activeDetail.badge}) — সম্পূর্ণ পরিচিতি, মানচিত্র, ইতিহাস ও বিসিএস গাইড`
+                    }}
+                </h2>
+                <p class="text-sm leading-relaxed text-[var(--text-muted)]">
+                    {{ activeDetail.history }}
+                </p>
+                <p v-if="activeDetail.famous" class="text-sm leading-relaxed text-[var(--text)]">
+                    <strong class="text-[var(--primary)]">
+                        {{ en ? 'Famous Highlights & Specialties:' : 'বিখ্যাত পরিচিতি ও বিশেষত্ব:' }}
+                    </strong>
+                    {{ activeDetail.famous }}
+                </p>
+            </div>
+
+            <!-- Structured Key Data Table -->
+            <div class="overflow-hidden rounded-2xl border border-[var(--border)]">
+                <div class="bg-[var(--surface2)] px-4 py-2.5 border-b border-[var(--border)] text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                    {{ en ? 'Quick Statistical Profile (BBS Census 2022 & Official Portal)' : 'একনজরে গুরুত্বপূর্ণ পরিসংখ্যান (বিবিএস জনশুমারি ২০২২ ও সরকারি পোর্টাল)' }}
+                </div>
+                <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:gap-px bg-[var(--border)]">
+                    <div
+                        v-for="stat in activeDetail.stats"
+                        :key="`seo-stat-${stat.label}`"
+                        class="bg-[var(--surface)] px-4 py-3"
+                    >
+                        <dt class="text-[11px] font-semibold text-[var(--text-muted)]">{{ stat.label }}</dt>
+                        <dd class="text-sm font-extrabold text-[var(--text)] mt-0.5">{{ stat.value }}</dd>
+                    </div>
+                </dl>
+            </div>
+
+            <!-- High-Yield BCS & Admission GK Summary -->
+            <div v-if="activeDetail.examPoints && activeDetail.examPoints.length" class="space-y-3">
+                <h3 class="font-heading text-lg font-bold text-[var(--text)]">
+                    {{
+                        en
+                            ? `High-Yield BCS, Job & Admission GK Facts about ${activeDetail.title}`
+                            : `${activeDetail.title} সম্পর্কিত বিসিএস, চাকরি ও ভর্তি পরীক্ষার গুরুত্বপূর্ণ সাধারণ জ্ঞান`
+                    }}
+                </h3>
+                <ul class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <li
+                        v-for="(point, idx) in activeDetail.examPoints"
+                        :key="`seo-pt-${idx}`"
+                        class="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)]/70 p-3.5 text-sm text-[var(--text)] leading-relaxed"
+                    >
+                        <span class="shrink-0 w-6 h-6 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-xs font-extrabold flex items-center justify-center">
+                            {{ en ? idx + 1 : toBnNumber(idx + 1) }}
+                        </span>
+                        <span>{{ point }}</span>
+                    </li>
+                </ul>
+            </div>
+
+            <!-- FAQ Accordion (Matches JSON-LD FAQPage) -->
+            <div v-if="seoFaqs.length" class="space-y-3">
+                <h3 class="font-heading text-lg font-bold text-[var(--text)]">
+                    {{ en ? 'Frequently Asked Questions' : 'সচরাচর জিজ্ঞাসিত প্রশ্নোত্তর (FAQ)' }}
+                </h3>
+                <div class="space-y-2.5">
+                    <details
+                        v-for="(faq, fIdx) in seoFaqs"
+                        :key="`faq-${fIdx}`"
+                        :open="fIdx === 0"
+                        class="group rounded-2xl border border-[var(--border)] bg-[var(--surface2)]/50 px-4 py-3"
+                    >
+                        <summary class="cursor-pointer list-none flex items-center justify-between gap-3 text-sm font-bold text-[var(--text)]">
+                            <span>{{ faq.q }}</span>
+                            <span class="text-[var(--primary)] text-base font-extrabold group-open:rotate-45 transition">+</span>
+                        </summary>
+                        <p class="mt-2.5 text-sm leading-relaxed text-[var(--text-muted)]">
+                            {{ faq.a }}
+                        </p>
+                    </details>
+                </div>
+            </div>
+
+            <!-- Crawlable Internal Links Directory (Divisions, Districts & Layers) -->
+            <div class="pt-5 border-t border-[var(--border)] space-y-4">
+                <div>
+                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
+                        {{ en ? 'Explore All 8 Divisions of Bangladesh' : 'বাংলাদেশের ৮টি বিভাগের মানচিত্র ও তথ্য' }}
+                    </h3>
+                    <div class="flex flex-wrap gap-2">
+                        <Link
+                            v-for="div in allDivisionsList"
+                            :key="`seo-div-${div.geoKey}`"
+                            :href="`/tools/bangladesh-map/divisions/${div.geoKey}`"
+                            class="px-3 py-1.5 rounded-xl border text-xs font-bold transition"
+                            :class="
+                                activeLayer === 'divisions' && selectedDivisionKey === div.geoKey
+                                    ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                                    : 'bg-[var(--surface2)] text-[var(--text)] border-[var(--border)] hover:border-[var(--primary)] hover:text-[var(--primary)]'
+                            "
+                        >
+                            {{ en ? div.nameEn : div.nameBn }}
+                        </Link>
+                    </div>
+                </div>
+
+                <div v-if="relatedDistrictsForSeo.length">
+                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
+                        {{ en ? 'Related Districts' : 'সম্পর্কিত জেলাসমূহ (মানচিত্র ও তথ্য)' }}
+                    </h3>
+                    <div class="flex flex-wrap gap-2">
+                        <Link
+                            v-for="dist in relatedDistrictsForSeo"
+                            :key="`seo-dist-${dist.geoKey}`"
+                            :href="`/tools/bangladesh-map/districts/${dist.geoKey}`"
+                            class="px-3 py-1.5 rounded-xl border text-xs font-semibold transition"
+                            :class="
+                                activeLayer === 'districts' && selectedDistrictKey === dist.geoKey
+                                    ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                                    : 'bg-[var(--surface2)] text-[var(--text)] border-[var(--border)] hover:border-[var(--primary)] hover:text-[var(--primary)]'
+                            "
+                        >
+                            {{ en ? dist.nameEn : dist.nameBn }}
+                        </Link>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap gap-2 pt-1">
+                    <Link
+                        href="/tools/bangladesh-map/rivers"
+                        class="px-3.5 py-1.5 rounded-xl bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 text-xs font-bold hover:bg-sky-500/20 transition"
+                    >
+                        {{ en ? '30 Major Rivers of Bangladesh →' : 'বাংলাদেশের ৩০টি প্রধান নদ-নদী →' }}
+                    </Link>
+                    <Link
+                        href="/tools/bangladesh-map/landmarks"
+                        class="px-3.5 py-1.5 rounded-xl bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 text-xs font-bold hover:bg-indigo-500/20 transition"
+                    >
+                        {{ en ? '63 Public Universities & 80 Landmarks →' : '৬৩ পাবলিক বিশ্ববিদ্যালয় ও ৮০ গুরুত্বপূর্ণ স্থান →' }}
+                    </Link>
+                </div>
+            </div>
+        </article>
     </div>
 </template>
 

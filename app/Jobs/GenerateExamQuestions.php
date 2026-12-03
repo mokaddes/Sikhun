@@ -7,6 +7,7 @@ use App\Services\Ai\AiLoggerService;
 use App\Services\Ai\AiProviderFactory;
 use App\Services\Ai\BookChunkRetrievalService;
 use App\Services\Ai\LoggingAiProviderDecorator;
+use App\Services\AiExamQuotaService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -18,7 +19,7 @@ class GenerateExamQuestions implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public $tries = 3;
+    public $tries = 1;
 
     public $timeout = 120;
 
@@ -145,6 +146,9 @@ class GenerateExamQuestions implements ShouldQueue
                     0,
                     ['student' => $session->student, 'student_id' => $session->student_id]
                 );
+            }
+            if (! $chatStarted) {
+                app(AiExamQuotaService::class)->refundSession($session);
             }
             Log::warning('Exam question generation failed.', [
                 'exam_session_id' => $session->id,

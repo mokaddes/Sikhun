@@ -6,7 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\JobCircular;
 use App\Models\Student;
 use App\Services\AccessGrantService;
+use App\Services\BangladeshMapCatalog;
 use App\Services\SeoService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -26,17 +29,62 @@ class ToolController extends Controller
 
     public function __construct(
         private readonly SeoService $seo,
-        private readonly AccessGrantService $accessGrant
+        private readonly AccessGrantService $accessGrant,
+        private readonly BangladeshMapCatalog $mapCatalog
     ) {}
 
-    public function tools(?string $toolSlug = null): Response
+    public function tools(Request $request, ?string $toolSlug = null): Response|RedirectResponse
     {
+        // 301 redirect legacy query-string Bangladesh Map links (?layer=...&region=...) to clean SEO path URLs
+        if ($toolSlug === 'bangladesh-map') {
+            $queryLayer = $request->query('layer');
+            $queryRegion = $request->query('region');
+            if (is_string($queryLayer) && $this->mapCatalog->isValidLayer($queryLayer)) {
+                $target = "/tools/bangladesh-map/{$queryLayer}";
+                if (is_string($queryRegion) && $this->mapCatalog->findItem($queryLayer, $queryRegion) !== null) {
+                    $target .= "/{$queryRegion}";
+                }
+
+                return redirect($target, 301);
+            }
+        }
+
         $initialTool = 'catalog';
         if ($toolSlug !== null) {
             abort_unless(isset(self::SLUG_MAP[$toolSlug]), 404);
             $initialTool = self::SLUG_MAP[$toolSlug];
         }
 
+        return $this->renderToolsPage(
+            initialTool: $initialTool,
+            seo: $toolSlug
+                ? ($toolSlug === 'bangladesh-map' ? $this->seo->forBangladeshMap() : $this->seo->forSpecificTool($toolSlug))
+                : $this->seo->forToolsIndex(),
+        );
+    }
+
+    public function bangladeshMap(string $layer, ?string $region = null): Response
+    {
+        abort_unless($this->mapCatalog->isValidLayer($layer), 404);
+
+        if ($region !== null) {
+            abort_if($this->mapCatalog->findItem($layer, $region) === null, 404);
+        }
+
+        return $this->renderToolsPage(
+            initialTool: 'bd_map',
+            seo: $this->seo->forBangladeshMap($layer, $region),
+            initialMapLayer: $layer,
+            initialMapRegion: $region,
+        );
+    }
+
+    private function renderToolsPage(
+        string $initialTool,
+        array $seo,
+        ?string $initialMapLayer = null,
+        ?string $initialMapRegion = null,
+    ): Response {
         $student = auth('web')->user();
         $isAuthenticated = $student instanceof Student;
         $isPaid = $isAuthenticated && (
@@ -46,15 +94,15 @@ class ToolController extends Controller
 
         return Inertia::render('Public/Tools/Index', [
             'initialTool' => $initialTool,
+            'initialMapLayer' => $initialMapLayer,
+            'initialMapRegion' => $initialMapRegion,
             'isPaid' => $isPaid,
             'isAuthenticated' => $isAuthenticated,
             'recentJobs' => JobCircular::where('deadline', '>=', now())
                 ->latest('published_date')
                 ->take(3)
                 ->get(['id', 'title', 'slug', 'organization', 'deadline']),
-            'seo' => $toolSlug
-                ? $this->seo->forSpecificTool($toolSlug)
-                : $this->seo->forToolsIndex(),
+            'seo' => $seo,
         ]);
     }
 

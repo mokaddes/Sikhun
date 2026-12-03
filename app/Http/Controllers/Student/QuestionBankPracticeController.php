@@ -547,8 +547,11 @@ class QuestionBankPracticeController extends Controller
             'mode' => 'exam',
             'title' => $title,
             'source_type' => 'topic',
+            'is_ai_generated' => false,
+            'quota_charged' => false,
             'config' => [
                 'title' => $title,
+                'origin' => 'question_bank',
                 'type' => 'mcq',
                 'count' => count($formattedQuestions),
                 'duration' => $durationMinutes,

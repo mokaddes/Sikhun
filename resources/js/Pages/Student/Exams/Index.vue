@@ -40,6 +40,8 @@ const retryingExamId = ref(null);
 
 const filterTabs = computed(() => [
     { id: 'all', label: locale.value === 'en' ? 'All Exams' : 'সকল পরীক্ষা' },
+    { id: 'ai', label: locale.value === 'en' ? 'AI Exams' : 'এআই পরীক্ষা' },
+    { id: 'question_bank', label: locale.value === 'en' ? 'Question Bank (Free)' : 'প্রশ্নব্যাংক (ফ্রি)' },
     { id: 'completed', label: locale.value === 'en' ? 'Completed' : 'সম্পন্ন' },
     { id: 'in_progress', label: locale.value === 'en' ? 'In Progress' : 'চলমান' },
     { id: 'practice', label: locale.value === 'en' ? 'Practice' : 'অনুশীলন' },
@@ -149,6 +151,11 @@ const scoreColor = (pct) => {
                 <div class="mt-3 font-heading text-2xl font-black tracking-tight sm:text-3xl">
                     {{ stats.total }}
                 </div>
+                <div class="mt-1 text-[11px] font-medium text-[var(--text-muted)]">
+                    {{ locale === 'en'
+                        ? `AI: ${stats.ai_exams ?? 0} · QB Free: ${stats.question_bank_exams ?? 0}`
+                        : `এআই: ${stats.ai_exams ?? 0} · প্রশ্নব্যাংক ফ্রি: ${stats.question_bank_exams ?? 0}` }}
+                </div>
             </div>
 
             <div class="group relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 transition-all hover:border-emerald-500/40 hover:shadow-sm sm:p-5">
@@ -235,7 +242,18 @@ const scoreColor = (pct) => {
                 <!-- Card Top: Tags & Status -->
                 <div>
                     <div class="flex items-center justify-between gap-2 mb-3">
-                        <div class="flex items-center gap-2">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <!-- Origin Badge: AI vs Free Question Bank -->
+                            <span
+                                class="inline-flex items-center rounded-lg px-2 py-1 text-[10px] font-bold uppercase tracking-wider"
+                                :class="exam.is_ai_generated !== false
+                                    ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20'
+                                    : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'"
+                            >
+                                {{ exam.is_ai_generated !== false
+                                    ? (locale === 'en' ? 'AI Exam' : 'এআই পরীক্ষা')
+                                    : (locale === 'en' ? 'QB · Free' : 'প্রশ্নব্যাংক · ফ্রি') }}
+                            </span>
                             <!-- Mode Badge -->
                             <span
                                 class="inline-flex items-center rounded-lg px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider"

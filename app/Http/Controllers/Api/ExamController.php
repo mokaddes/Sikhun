@@ -15,14 +15,61 @@ use App\Services\AiExamQuotaService;
 use App\Services\BookAccessService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\DB;
 
 class ExamController extends BaseApiController
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        return $this->success(auth('sanctum')->user()->examSessions()->latest()->paginate(15));
+        $student = auth('sanctum')->user();
+        $query = $student->examSessions()->latest();
+
+        if ($search = trim((string) $request->query('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('title', 'like', "%{$search}%")
+                  ->orWhere('source_text', 'like', "%{$search}%");
+            });
+        }
+
+        if ($status = $request->query('status')) {
+            if (in_array($status, ['completed', 'in_progress', 'generating', 'failed'], true)) {
+                $query->where('status', $status);
+            } elseif (in_array($status, ['practice', 'exam'], true)) {
+                $query->where('mode', $status);
+            } elseif ($status === 'ai') {
+                $query->aiGenerated();
+            } elseif ($status === 'question_bank') {
+                $query->questionBank();
+            }
+        }
+
+        $paginator = $query->paginate(20);
+
+        $stats = [
+            'total' => $student->examSessions()->count(),
+            'ai_exams' => $student->examSessions()->aiGenerated()->count(),
+            'question_bank_exams' => $student->examSessions()->questionBank()->count(),
+            'completed' => $student->examSessions()->where('status', 'completed')->count(),
+            'avg_score' => round((float) ($student->examSessions()->where('status', 'completed')->avg('percentage') ?? 0), 1),
+            'highest_score' => round((float) ($student->examSessions()->where('status', 'completed')->max('percentage') ?? 0), 1),
+        ];
+
+        return response()->json([
+            'success' => true,
+            'data' => $paginator->items(),
+            'message' => 'Success',
+            'meta' => (object) [
+                'pagination' => [
+                    'total' => $paginator->total(),
+                    'per_page' => $paginator->perPage(),
+                    'current_page' => $paginator->currentPage(),
+                    'last_page' => $paginator->lastPage(),
+                ],
+                'stats' => $stats,
+            ],
+        ]);
     }
 
     public function createData(BookAccessService $access): JsonResponse

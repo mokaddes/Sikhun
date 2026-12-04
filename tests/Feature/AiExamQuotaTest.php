@@ -252,4 +252,46 @@ class AiExamQuotaTest extends TestCase
                 ->where('activityHistory.counts.question_bank_exams', 2)
             );
     }
+
+    public function test_api_exams_index_and_settings_return_separated_stats_and_contact_info(): void
+    {
+        $this->getJson('/api/settings')
+            ->assertOk()
+            ->assertJsonPath('data.site_email', 'info@sikhun.com')
+            ->assertJsonPath('data.site_whatsapp', '+8801521478130')
+            ->assertJsonPath('data.facebook_url', 'https://www.facebook.com/sikhun.page');
+
+        [$student] = $this->createStudentWithPlan(5);
+
+        ExamSession::create([
+            'student_id' => $student->id,
+            'title' => 'API AI Exam',
+            'source_type' => 'topic',
+            'is_ai_generated' => true,
+            'quota_charged' => true,
+            'config' => ['origin' => 'ai', 'type' => 'mcq', 'count' => 10],
+            'mode' => 'exam',
+            'status' => 'completed',
+            'total' => 10,
+        ]);
+
+        ExamSession::create([
+            'student_id' => $student->id,
+            'title' => 'কাস্টম মক টেস্ট - বাংলা',
+            'source_type' => 'topic',
+            'is_ai_generated' => false,
+            'quota_charged' => false,
+            'config' => ['origin' => 'question_bank'],
+            'mode' => 'exam',
+            'status' => 'completed',
+            'total' => 20,
+        ]);
+
+        $this->actingAs($student, 'sanctum')
+            ->getJson('/api/exams')
+            ->assertOk()
+            ->assertJsonPath('meta.stats.total', 2)
+            ->assertJsonPath('meta.stats.ai_exams', 1)
+            ->assertJsonPath('meta.stats.question_bank_exams', 1);
+    }
 }
